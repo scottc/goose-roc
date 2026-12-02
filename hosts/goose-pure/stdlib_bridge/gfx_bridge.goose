@@ -302,6 +302,7 @@ fn impl_roc_gfx_shutdown(win: u64) -> HostGfxShutdownResult {
 fn impl_roc_gfx_frame(win: u64) -> HostGfxFrameResult {
     let _ = win;
     if !gfx_open { return frame_bool_err("gfx not open"); }
+    end_pass_if_needed();
     frame_live = false;
     if !gfx::frame() { return frame_bool_ok(false); }
     frame_live = true;
@@ -317,7 +318,10 @@ fn impl_roc_gfx_poll(win: u64) -> HostGfxPollResult {
 fn impl_roc_gfx_clear(win: u64, r: f32, g: f32, b: f32, a: f32) -> HostGfxShutdownResult {
     let _ = win;
     if !gfx_open { return unit_err("gfx not open"); }
-    if !ensure_frame() { return unit_err("gfx::frame failed"); }
+    if !frame_live {
+        if !gfx::frame() { return unit_err("gfx::frame failed"); }
+        frame_live = true;
+    }
     fb_clear(r, g, b, a);
     unit_ok()
 }
@@ -328,7 +332,10 @@ fn impl_roc_gfx_draw_rect(
 ) -> HostGfxShutdownResult {
     let _ = win;
     if !gfx_open { return unit_err("gfx not open"); }
-    if !ensure_frame() { return unit_err("gfx::frame failed"); }
+    if !frame_live {
+        if !gfx::frame() { return unit_err("gfx::frame failed"); }
+        frame_live = true;
+    }
     fb_fill_rect(x, y, w, h, r, g, b, a);
     unit_ok()
 }
@@ -336,22 +343,20 @@ fn impl_roc_gfx_draw_rect(
 fn impl_roc_gfx_present(win: u64) -> HostGfxShutdownResult {
     let _ = win;
     if !gfx_open { return unit_err("gfx not open"); }
-    if !ensure_frame() { return unit_err("gfx::frame failed"); }
+    if !frame_live {
+        if !gfx::frame() { return unit_err("gfx::frame failed"); }
+        frame_live = true;
+    }
 
     end_pass_if_needed();
 
-    // 1) Always clear GPU to last Roc clear (sky/floor visible even if upload fails)
+    // Safe path only: GPU clear to last Roc clear color.
+    // Do NOT call upload_fb() until c_tex_* polyfills are fixed (that path SEGV'd).
     if !gfx::begin_screen(float4 { clear_r, clear_g, clear_b, clear_a }) {
         frame_live = false;
         return unit_err("begin_screen failed");
     }
     in_pass = true;
-
-    // 2) Upload software FB (walls/rects). Requires polyfills in gs_ffi_polyfill.c
-    let _ = upload_fb();
-    // Optional: if you have a fullscreen textured draw in goose_gfx, call it here
-    // with screen_tex covering the viewport. Without it, begin_screen still shows clear_*.
-
     gfx::end_pass();
     in_pass = false;
     frame_live = false;

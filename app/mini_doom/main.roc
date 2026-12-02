@@ -17,15 +17,7 @@ default_wad = "data/freedoom1-e1m1.wad"
 
 main! : List(Str) => Try(
     {},
-    [
-        Exit(I32),
-        StdoutErr(Str),
-        OsErr(Str),
-        BumpErr(Str),
-        WadErr(Str),
-        GfxErr(Str),
-        PoolErr(Str),
-    ],
+    [Exit(I32), StdoutErr(Str), OsErr(Str), BumpErr(Str), WadErr(Str), GfxErr(Str), PoolErr(Str)],
 )
 main! = |_args| {
     Bump.set_limit_bytes!(128 * 1024 * 1024)
@@ -42,12 +34,15 @@ main! = |_args| {
         .map_err(|StdoutErr(e)| StdoutErr(e))?
 
     pool =
-        SlicePool.create!(List.len(file_bytes) + 4096)
+        SlicePool.create!(file_bytes |> List.len())
             .map_err(|PoolErr(e)| PoolErr(e))?
 
     wad =
         SlicePool.from_list!(pool, file_bytes)
-            .map_err(|PoolErr(e)| PoolErr(e))?
+            .map_err(|e| match e {
+                PoolErr(m) => PoolErr(m)
+                _ => PoolErr("from_list")
+            })?
 
     loaded =
         Wad.load_from_slice!(wad)
@@ -63,28 +58,23 @@ main! = |_args| {
     Stdout.line!("map...")
         .map_err(|StdoutErr(e)| StdoutErr(e))?
 
-    things =
-        Wad.lump_info!(wad, loaded, "THINGS")
-            .map_err(|WadErr(e)| WadErr(e))?
-
     Stdout.line!("things...")
         .map_err(|StdoutErr(e)| StdoutErr(e))?
 
     game0 =
-        Game.load_from_things!(wad, things)
+        Game.load_from_things!(wad, loaded, map)
             .map_err(|WadErr(e)| WadErr(e))?
 
     Stdout.line!("game...")
         .map_err(|StdoutErr(e)| StdoutErr(e))?
 
-    n = List.len(game0.actors).to_str()
-    px = game0.player.x.to_str()
-    py = game0.player.y.to_str()
-    Stdout.line!("mini doom: actors=${n} at (${px}, ${py})")
+    Stdout.line!(
+        "mini doom: actors=${List.len(game0.actors).to_str()} at (${game0.player.x.to_str()}, ${game0.player.y.to_str()})",
+    )
         .map_err(|StdoutErr(e)| StdoutErr(e))?
 
     win =
-        Gfx.init!("goose-roc mini doom", 640, 400)
+        Gfx.init!("mini doom", 640, 400)
             .map_err(|GfxErr(e)| GfxErr(e))?
 
     run_loop!(win, wad, map, game0)?
@@ -103,15 +93,24 @@ run_loop! :
     SlicePool.Slice,
     Map.State,
     Game.Model
-    => Try({}, [GfxErr(Str), WadErr(Str)])
+    => Try({}, [GfxErr(Str), WadErr(Str), OsErr(Str)])
 run_loop! = |win, wad, map, game| {
-    Render.frame!(win, wad, map, game)?
-    Gfx.present!(win)
-        .map_err(|GfxErr(e)| GfxErr(e))?
+    alive =
+        Gfx.frame!(win)
+            .map_err(|GfxErr(e)| GfxErr(e))?
+    if !alive {
+        Ok({})
+    } else {
+        Render.frame!(win, wad, map, game)?
+        Gfx.present!(win)
+            .map_err(|GfxErr(e)| GfxErr(e))?
 
-    game2 = step_input!(win, wad, map, game)?
-    _ = Os.sleep_ms!(16)
-    run_loop!(win, wad, map, game2)
+        game2 = step_input!(win, wad, map, game)?
+        _ =
+            Os.sleep_ms!(1)
+                .map_err(|OsErr(e)| OsErr(e))?
+        run_loop!(win, wad, map, game2)
+    }
 }
 
 step_input! :
@@ -121,40 +120,64 @@ step_input! :
     Game.Model
     => Try(Game.Model, [GfxErr(Str), WadErr(Str)])
 step_input! = |win, wad, map, game| {
-    g1 = key_move!(win, wad, map, game, "w", 8.0)?
-    g2 = key_move!(win, wad, map, g1, "s", -8.0)?
-    g3 = key_turn!(win, g2, "a", -0.08)?
-    g4 = key_turn!(win, g3, "d", 0.08)?
-    Ok(g4)
+    g1 = key_turn!(win, game)?
+    key_move!(win, wad, map, g1)
+}
+
+key_turn! : U64, Game.Model => Try(Game.Model, [GfxErr(Str)])
+key_turn! = |win, game| {
+    left =
+        Gfx.key_down!(win, "Left")
+            .map_err(|GfxErr(e)| GfxErr(e))?
+    right =
+        Gfx.key_down!(win, "Right")
+            .map_err(|GfxErr(e)| GfxErr(e))?
+    turn_speed = 0.06
+    yaw2 =
+        if left {
+            game.player.yaw + turn_speed
+        } else if right {
+            game.player.yaw - turn_speed
+        } else {
+            game.player.yaw
+        }
+    player2 = {
+        x: game.player.x,
+        y: game.player.y,
+        yaw: yaw2,
+    }
+    Ok({
+        player: player2,
+        actors: game.actors,
+    })
 }
 
 key_move! :
     U64,
     SlicePool.Slice,
     Map.State,
-    Game.Model,
-    Str,
-    F32
+    Game.Model
     => Try(Game.Model, [GfxErr(Str), WadErr(Str)])
-key_move! = |win, wad, map, game, key, dist| {
-    down =
-        Gfx.key_down!(win, key)
+key_move! = |win, wad, map, game| {
+    forward =
+        Gfx.key_down!(win, "W")
             .map_err(|GfxErr(e)| GfxErr(e))?
-    if down {
-        Game.try_forward!(wad, game, map, dist)
-    } else {
-        Ok(game)
-    }
-}
-
-key_turn! : U64, Game.Model, Str, F32 => Try(Game.Model, [GfxErr(Str)])
-key_turn! = |win, game, key, da| {
-    down =
-        Gfx.key_down!(win, key)
+    back =
+        Gfx.key_down!(win, "S")
             .map_err(|GfxErr(e)| GfxErr(e))?
-    if down {
-        Ok(Game.turn(game, da))
-    } else {
+    speed = 8.0
+    dist =
+        if forward {
+            speed
+        } else if back {
+            -speed
+        } else {
+            0.0
+        }
+    if dist == 0.0 {
         Ok(game)
+    } else {
+        Game.try_forward!(wad, map, game, dist)
+            .map_err(|WadErr(e)| WadErr(e))
     }
 }

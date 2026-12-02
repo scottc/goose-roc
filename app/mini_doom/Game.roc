@@ -33,7 +33,6 @@ Game := {}.
         actors: [],
     }
 
-    ## `things` is a Wad.Lump describing a range inside `wad` (no List copy).
     load_from_things! : SlicePool.Slice, Wad.Lump => Try(Model, [WadErr(Str)])
     load_from_things! = |wad, things| {
         load_things_go!(wad, things, 0, init_empty)
@@ -249,22 +248,6 @@ Game := {}.
             },
             have_start: model.have_start,
             actors: model.actors,
-        }
-    }
-
-    smoke_walk! : SlicePool.Slice, Model, Map.State, U64 => Try(Model, [WadErr(Str)])
-    smoke_walk! = |wad, model, map, steps| {
-        smoke_walk_go!(wad, model, map, steps)
-    }
-
-    smoke_walk_go! : SlicePool.Slice, Model, Map.State, U64 => Try(Model, [WadErr(Str)])
-    smoke_walk_go! = |wad, model, map, left| {
-        if left == 0 {
-            Ok(model)
-        } else {
-            m1 = turn(model, 0.05)
-            m2 = try_forward!(wad, m1, map, 8)?
-            smoke_walk_go!(wad, m2, map, left - 1)
         }
     }
 }

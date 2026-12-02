@@ -2,134 +2,160 @@ import pf.Gfx
 import pf.SlicePool
 import Map
 import Game
+import Wad
 
-## Column raycaster — type module
 Render := {}.
 {
     scr_w : F32
-    scr_w = 640.0
+    scr_w = 320.0
 
     scr_h : F32
-    scr_h = 400.0
+    scr_h = 200.0
 
-    ray_count : U64
-    ray_count = 160
-
-    fov : F32
-    fov = 1.2
-
-    frame! : U64, SlicePool.Slice, Map.State, Game.Model => Try({}, [GfxErr(Str), WadErr(Str)])
+    frame! :
+        U64,
+        SlicePool.Slice,
+        Map.State,
+        Game.Model
+        => Try({}, [GfxErr(Str), WadErr(Str)])
     frame! = |win, wad, map, game| {
-        Gfx.clear!(win, 0.45, 0.55, 0.75, 1.0)
+        # Sky-ish clear — visible with safe present
+        Gfx.clear!(win, 0.35, 0.45, 0.55, 1.0)
             .map_err(|GfxErr(e)| GfxErr(e))?
-        Gfx.draw_rect!(win, 0, scr_h * 0.5, scr_w, scr_h * 0.5, 0.25, 0.22, 0.18, 1.0)
+
+        # Floor band (only shows once draw_rect → GPU works)
+        Gfx.draw_rect!(win, 0, scr_h / 2.0, scr_w, scr_h / 2.0, 0.25, 0.22, 0.2, 1.0)
             .map_err(|GfxErr(e)| GfxErr(e))?
-        Gfx.draw_rect!(win, 8, 8, 40, 40, 1.0, 0.0, 0.0, 1.0)
-            .map_err(|GfxErr(e)| GfxErr(e))?
+
         draw_columns!(win, wad, map, game, 0)?
-        draw_player_marker!(win)?
         Ok({})
     }
 
-    draw_player_marker! : U64 => Try({}, [GfxErr(Str)])
-    draw_player_marker! = |win| {
-        sx = scr_w * 0.5
-        sy = scr_h * 0.5
-        Gfx.draw_rect!(win, sx - 3, sy - 3, 6, 6, 1.0, 0.9, 0.2, 1.0)
-            .map_err(|GfxErr(e)| GfxErr(e))?
-        Ok({})
-    }
-
-    draw_columns! : U64, SlicePool.Slice, Map.State, Game.Model, U64 => Try({}, [GfxErr(Str), WadErr(Str)])
+    draw_columns! :
+        U64,
+        SlicePool.Slice,
+        Map.State,
+        Game.Model,
+        U64
+        => Try({}, [GfxErr(Str), WadErr(Str)])
     draw_columns! = |win, wad, map, game, col| {
-        if col >= ray_count {
+        if col >= 320 {
             Ok({})
         } else {
-            t = (col.to_f32() / ray_count.to_f32()) - 0.5
-            ang = game.player.yaw + t * fov
-            dist = cast_ray!(wad, map, game.player.x, game.player.y, ang)?
-            col_w = scr_w / ray_count.to_f32()
-            x = col.to_f32() * col_w
-            if dist < 1.0 {
-                draw_columns!(win, wad, map, game, col + 1)
-            } else if dist > 4000.0 {
-                draw_columns!(win, wad, map, game, col + 1)
-            } else {
-                scale = 12000.0 / dist
-                half0 = scale * 0.5
-                half =
-                    if half0 > scr_h * 0.45 {
-                        scr_h * 0.45
+            fov = 1.2
+            cam_x = (2.0 * (col.to_f32() / scr_w)) - 1.0
+            ray_ang = game.player.yaw + cam_x * (fov / 2.0)
+            hit = cast_ray!(wad, map, game, ray_ang)?
+            match hit {
+                None => draw_columns!(win, wad, map, game, col + 1)
+                Some({ dist, shade }) => {
+                    if dist < 1.0 {
+                        draw_columns!(win, wad, map, game, col + 1)
                     } else {
-                        half0
+                        wall_h = (scr_h * 120.0) / dist
+                        top = (scr_h - wall_h) / 2.0
+                        g = shade
+                        Gfx.draw_rect!(
+                            win,
+                            col.to_f32(),
+                            top,
+                            1.0,
+                            wall_h,
+                            g,
+                            g * 0.9,
+                            g * 0.8,
+                            1.0,
+                        )
+                            .map_err(|GfxErr(e)| GfxErr(e))?
+                        draw_columns!(win, wad, map, game, col + 1)
                     }
-                y0 = scr_h * 0.5 - half
-                h = half * 2.0
-                shade = 1.0 / (1.0 + dist * 0.004)
-                r = 0.55 * shade
-                g = 0.5 * shade
-                b = 0.45 * shade
-                Gfx.draw_rect!(win, x, y0, col_w + 1.0, h, r, g, b, 1.0)
-                    .map_err(|GfxErr(e)| GfxErr(e))?
-                draw_columns!(win, wad, map, game, col + 1)
+                }
             }
         }
     }
 
-    cast_ray! : SlicePool.Slice, Map.State, F32, F32, F32 => Try(F32, [WadErr(Str)])
-    cast_ray! = |wad, map, ox, oy, ang| {
-        cast_ray_go!(wad, map, 0, ox, oy, ang, 1.0e9)
+    cast_ray! :
+        SlicePool.Slice,
+        Map.State,
+        Game.Model,
+        F32
+        => Try([Some({ dist: F32, shade: F32 }), None], [WadErr(Str)])
+    cast_ray! = |wad, map, game, ang| {
+        dx = Game.cos_approx(ang)
+        dy = Game.sin_approx(ang)
+        max_d = 4000.0
+        cast_ray_go!(wad, map, game.player.x, game.player.y, dx, dy, max_d, 0, map.ld_count, max_d, 0.0)
     }
 
-    cast_ray_go! : SlicePool.Slice, Map.State, U64, F32, F32, F32, F32 => Try(F32, [WadErr(Str)])
-    cast_ray_go! = |wad, map, i, ox, oy, ang, best| {
-        if i >= map.ld_count {
-            Ok(best)
+    cast_ray_go! :
+        SlicePool.Slice,
+        Map.State,
+        F32, F32, F32, F32, F32,
+        U64, U64, F32, F32
+        => Try([Some({ dist: F32, shade: F32 }), None], [WadErr(Str)])
+    cast_ray_go! = |wad, map, px, py, dx, dy, max_d, i, n, best_d, best_shade| {
+        if i >= n {
+            if best_d >= max_d {
+                Ok(None)
+            } else {
+                Ok(Some({ dist: best_d, shade: best_shade }))
+            }
         } else {
             line = Map.get_line!(wad, map, i)?
-            solid = line_is_solid(line)
-            if solid {
-                dx = Game.cos_approx(ang) * 5000.0
-                dy = Game.sin_approx(ang) * 5000.0
-                hit = seg_intersect(
-                    ox, oy, ox + dx, oy + dy,
-                    line.ax, line.ay, line.bx, line.by,
-                )
-                match hit {
-                    None => cast_ray_go!(wad, map, i + 1, ox, oy, ang, best)
-                    Some(seg_t) => {
-                        dist = seg_t * 5000.0
-                        next = better_dist(dist, best)
-                        cast_ray_go!(wad, map, i + 1, ox, oy, ang, next)
+            if !line_is_solid(line) {
+                cast_ray_go!(wad, map, px, py, dx, dy, max_d, i + 1, n, best_d, best_shade)
+            } else {
+                match ray_seg_hit(px, py, dx, dy, max_d, line.x1, line.y1, line.x2, line.y2) {
+                    None =>
+                        cast_ray_go!(wad, map, px, py, dx, dy, max_d, i + 1, n, best_d, best_shade)
+                    Some(dist) => {
+                        if dist < best_d {
+                            if dist > 0.5 {
+                                shade = 1.0 - (dist / max_d)
+                                cast_ray_go!(wad, map, px, py, dx, dy, max_d, i + 1, n, dist, shade)
+                            } else {
+                                cast_ray_go!(wad, map, px, py, dx, dy, max_d, i + 1, n, best_d, best_shade)
+                            }
+                        } else {
+                            cast_ray_go!(wad, map, px, py, dx, dy, max_d, i + 1, n, best_d, best_shade)
+                        }
                     }
                 }
-            } else {
-                cast_ray_go!(wad, map, i + 1, ox, oy, ang, best)
             }
         }
     }
 
     line_is_solid : Map.Line -> Bool
     line_is_solid = |line| {
-        if line.back < 0 {
+        if line.back == 65535 {
             True
-        } else if line.back == 65535 {
+        } else if line.flags % 2 == 1 {
             True
         } else {
             False
         }
     }
 
-    better_dist : F32, F32 -> F32
-    better_dist = |dist, best| {
-        if dist > 1.0 {
-            if dist < best {
-                dist
-            } else {
-                best
+    ray_seg_hit :
+        F32, F32, F32, F32, F32,
+        F32, F32, F32, F32
+        -> [Some(F32), None]
+    ray_seg_hit = |px, py, dx, dy, max_d, ax, ay, bx, by| {
+        ex = px + dx * max_d
+        ey = py + dy * max_d
+        match seg_intersect(px, py, ex, ey, ax, ay, bx, by) {
+            None => None
+            Some(t) => {
+                if t > 0.0001 {
+                    if t <= 1.0 {
+                        Some(t * max_d)
+                    } else {
+                        None
+                    }
+                } else {
+                    None
+                }
             }
-        } else {
-            best
         }
     }
 
@@ -147,11 +173,19 @@ Render := {}.
         } else {
             acx = cx - ax
             acy = cy - ay
-            seg_t = (acx * cdy - acy * cdx) / den
+            t = (acx * cdy - acy * cdx) / den
             u = (acx * aby - acy * abx) / den
-            if in_unit(seg_t) {
-                if in_unit(u) {
-                    Some(seg_t)
+            if t >= 0.0 {
+                if t <= 1.0 {
+                    if u >= 0.0 {
+                        if u <= 1.0 {
+                            Some(t)
+                        } else {
+                            None
+                        }
+                    } else {
+                        None
+                    }
                 } else {
                     None
                 }
@@ -165,19 +199,6 @@ Render := {}.
     near_zero = |den| {
         if den < 0.0001 {
             if den > -0.0001 {
-                True
-            } else {
-                False
-            }
-        } else {
-            False
-        }
-    }
-
-    in_unit : F32 -> Bool
-    in_unit = |v| {
-        if v >= 0.0 {
-            if v <= 1.0 {
                 True
             } else {
                 False
