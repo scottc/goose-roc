@@ -116,9 +116,6 @@ fn impl_roc_crashed(_msg: u64) {
 }
 
 fn line_ok_32() -> HostStdoutLineResult {
-    // Same 32-byte Ok layout for all Try line results if glue shapes match.
-    // If HostStderrLineResult / HostConfigureArenaResult are distinct types,
-    // duplicate helpers or cast via matching field layouts.
     HostStdoutLineResult {
         p0: 0, p1: 0, p2: 0,
         tag: 1,
@@ -179,7 +176,6 @@ fn print_roc_str(s: RocStr) {
     print(out);
 }
 
-// Match exact type names from roc_platform_abi_types.goose after glue runs.
 fn impl_roc_stdout_line(arg0: RocStr) -> HostStdoutLineResult {
     print_roc_str(arg0);
     HostStdoutLineResult {
@@ -230,7 +226,6 @@ fn impl_roc_bump_limit_bytes() -> HostBumpUsedBytesResult {
     abort("impl_roc_bump_limit_bytes");
 }
 
-
 fn empty_roc_list() -> RocList {
     RocList { bytes: 0, length: 0, capacity_or_other: 0 }
 }
@@ -243,14 +238,9 @@ fn main() {
     exit(roc_main(args));
 }
 
-
-
-
 // =============================================================================
-// Slice Pool + Slot Pool – final compiling version
+// Slice Pool + Slot Pool
 // =============================================================================
-
-// ----- basic types ----------------------------------------------------------
 
 struct Slice {
     pool_id: u64,
@@ -263,22 +253,18 @@ struct HostBuffer {
     len: u64,
 }
 
-// Use the real allocator already present in the host
 fn host_alloc(size: u64) -> u64 {
-    // Re-use the existing bump allocator
     return impl_roc_alloc(size, 8);
 }
 
-fn host_free(ptr: u64) {
-    // bump allocator does not free individual blocks
+fn host_free(_ptr: u64) {
 }
 
 fn host_panic(msg: u8[>..]) {
     abort(msg);
 }
 
-fn host_read_file(path: u8[>..]) -> HostBuffer {
-    // TODO: wire to a real file reader when available
+fn host_read_file(_path: u8[>..]) -> HostBuffer {
     return HostBuffer { ptr: 0, len: 0 };
 }
 
@@ -286,12 +272,10 @@ fn host_memcpy(dst: u64, src: u64, len: u64) {
     memmove_u64(dst, src, len as i64);
 }
 
-fn host_free_temp(ptr: u64) {
-    // nothing for the bump allocator
+fn host_free_temp(_ptr: u64) {
 }
 
 fn host_load_u8(addr: u64) -> u8 {
-    // very slow fallback – replace with a real load later
     var tmp: u8[>..] = [];
     if !ffi_bytes(addr, 1, tmp) {
         abort("host_load_u8 failed");
@@ -431,7 +415,6 @@ fn slot_pool_create_fixed(slot_size: u64, capacity: u64) -> u64 {
     var id: u64 = next_slot_pool_id;
     next_slot_pool_id = next_slot_pool_id + 1;
 
-    // explicit cast – .len is i64
     var start: u64 = free_storage.len as u64;
     var i: u64 = 0;
     while i < capacity {
@@ -559,97 +542,165 @@ fn slot_pool_alloc_var(pool_id: u64, bytes: u64) -> u64 {
     return 0;
 }
 
-// ---- Slice pool effects (called from Roc) ---------------------------------
+// ----- Ok helpers (use ONLY types emitted by glue) --------------------------
+// Glue reuses the same 32-byte Try layout under a small set of names:
+//   HostSlicePoolCreateResult  — Ok(u64) style (create / alloc slot id)
+//   HostSlicePoolDestroyResult — Ok({}) style (destroy / free / set)
+//   HostSlicePoolAllocResult   — Ok(Slice) as p0=len, p1=offset, p2=pool_id
+//   HostSlicePoolGetByteResult — Ok(u8)
+//   HostSlotPoolGetFixedResult — Ok(RocList) as p0=bytes, p1=len, p2=cap
 
-fn impl_roc_slice_pool_create(capacity_hint: u64) -> HostSlicePoolCreateResult {
-    let id = slice_pool_create(capacity_hint);
-    // return the same 32-byte Ok layout other effects use
-    // (adjust field names to match your generated Host*Result types)
+fn ok_u64(v: u64) -> HostSlicePoolCreateResult {
     HostSlicePoolCreateResult {
-        p0: id, p1: 0, p2: 0,
+        p0: v, p1: 0, p2: 0,
         tag: 1,
         _pad0: 0, _pad1: 0, _pad2: 0, _pad3: 0, _pad4: 0, _pad5: 0, _pad6: 0,
     }
 }
 
+fn ok_unit() -> HostSlicePoolDestroyResult {
+    HostSlicePoolDestroyResult {
+        p0: 0, p1: 0, p2: 0,
+        tag: 1,
+        _pad0: 0, _pad1: 0, _pad2: 0, _pad3: 0, _pad4: 0, _pad5: 0, _pad6: 0,
+    }
+}
+
+// AnonStruct7cc493a2c033772 field order from glue: len, offset, pool_id
+fn ok_slice(s: Slice) -> HostSlicePoolAllocResult {
+    HostSlicePoolAllocResult {
+        p0: s.len,
+        p1: s.offset,
+        p2: s.pool_id,
+        tag: 1,
+        _pad0: 0, _pad1: 0, _pad2: 0, _pad3: 0, _pad4: 0, _pad5: 0, _pad6: 0,
+    }
+}
+
+fn ok_byte(b: u8) -> HostSlicePoolGetByteResult {
+    HostSlicePoolGetByteResult {
+        p0: b, p1: 0, p2: 0,
+        tag: 1,
+        _pad0: 0, _pad1: 0, _pad2: 0, _pad3: 0, _pad4: 0, _pad5: 0, _pad6: 0,
+    }
+}
+
+// ----- Slice pool effects ---------------------------------------------------
+
+fn impl_roc_slice_pool_create(capacity_hint: u64) -> HostSlicePoolCreateResult {
+    return ok_u64(slice_pool_create(capacity_hint));
+}
+
 fn impl_roc_slice_pool_destroy(pool_id: u64) -> HostSlicePoolDestroyResult {
     slice_pool_destroy(pool_id);
-    line_ok_32()          // reuse the helper that returns an empty Ok
+    return ok_unit();
 }
 
 fn impl_roc_slice_pool_alloc(pool_id: u64, len: u64) -> HostSlicePoolAllocResult {
-    let s = slice_pool_alloc(pool_id, len);
-    // pack Slice {pool_id, offset, len} into the result
-    HostSlicePoolAllocResult {
-        pool_id: s.pool_id,
-        offset: s.offset,
-        len: s.len,
-        tag: 1,
-        // padding as required by glue
-    }
+    return ok_slice(slice_pool_alloc(pool_id, len));
 }
 
-// The important one: copy a Roc List(U8) into the pool
-fn impl_roc_slice_pool_from_list(pool_id: u64, list: RocList) -> HostSlicePoolFromListResult {
+// Export type is HostSlicePoolAllocResult (same layout as alloc).
+fn impl_roc_slice_pool_from_list(pool_id: u64, list: RocList) -> HostSlicePoolAllocResult {
     let len = list.length;
-    if len == 0 {
-        // empty slice
-        // ...
-    }
     let s = slice_pool_alloc(pool_id, len);
-    // copy bytes from the Roc list into the pool
     if list.bytes != 0 && len > 0 {
         memmove_u64(slice_pools_get_base(pool_id) + s.offset, list.bytes, len as i64);
     }
-    // return the Slice
-    ...
+    return ok_slice(s);
 }
 
 fn impl_roc_slice_pool_get_byte(pool_id: u64, abs_offset: u64) -> HostSlicePoolGetByteResult {
-    let b = slice_pool_get_byte(pool_id, abs_offset);
-    // return Ok(b)
-    ...
+    return ok_byte(slice_pool_get_byte(pool_id, abs_offset));
 }
 
-fn impl_roc_slot_pool_create_fixed(slot_size: u64, capacity: u64) -> HostSlotPoolCreateResult {
-    let id = slot_pool_create_fixed(slot_size, capacity);
-    // pack Ok(id) in the usual 32-byte result layout
-    ...
+// ----- Slot pool effects (return types shared with slice pool Try layouts) --
+
+fn impl_roc_slot_pool_create_fixed(slot_size: u64, capacity: u64) -> HostSlicePoolCreateResult {
+    return ok_u64(slot_pool_create_fixed(slot_size, capacity));
 }
 
-fn impl_roc_slot_pool_create_var(capacity_hint: u64) -> HostSlotPoolCreateResult {
-    let id = slot_pool_create_var(capacity_hint);
-    ...
+fn impl_roc_slot_pool_create_var(capacity_hint: u64) -> HostSlicePoolCreateResult {
+    return ok_u64(slot_pool_create_var(capacity_hint));
 }
 
-fn impl_roc_slot_pool_destroy(pool_id: u64) -> HostSlotPoolDestroyResult {
+fn impl_roc_slot_pool_destroy(pool_id: u64) -> HostSlicePoolDestroyResult {
     slot_pool_destroy(pool_id);
-    line_ok_32()
+    return ok_unit();
 }
 
-fn impl_roc_slot_pool_alloc_fixed(pool_id: u64) -> HostSlotPoolAllocResult {
-    let slot = slot_pool_alloc_fixed(pool_id);
-    // return Ok(slot)
-    ...
+fn impl_roc_slot_pool_alloc_fixed(pool_id: u64) -> HostSlicePoolCreateResult {
+    return ok_u64(slot_pool_alloc_fixed(pool_id));
 }
 
-fn impl_roc_slot_pool_alloc_var(pool_id: u64, bytes: u64) -> HostSlotPoolAllocResult {
-    let slot = slot_pool_alloc_var(pool_id, bytes);
-    ...
+fn impl_roc_slot_pool_alloc_var(pool_id: u64, bytes: u64) -> HostSlicePoolCreateResult {
+    return ok_u64(slot_pool_alloc_var(pool_id, bytes));
 }
 
-fn impl_roc_slot_pool_free(pool_id: u64, slot: u64) -> HostSlotPoolFreeResult {
+fn impl_roc_slot_pool_free(pool_id: u64, slot: u64) -> HostSlicePoolDestroyResult {
     slot_pool_free(pool_id, slot);
-    line_ok_32()
+    return ok_unit();
 }
 
-// get_fixed / set_fixed – copy to/from a temporary Roc List
+fn fixed_slot_base(pool_id: u64) -> u64 {
+    var i: u64 = 0;
+    while i < fixed_slot_pools.len {
+        if fixed_slot_pools[i].id == pool_id {
+            if fixed_slot_pools[i].alive {
+                return fixed_slot_pools[i].base;
+            }
+            host_panic("fixed_slot_base: pool dead");
+        }
+        i = i + 1;
+    }
+    host_panic("fixed_slot_base: bad pool id");
+    return 0;
+}
+
+fn fixed_slot_size(pool_id: u64) -> u64 {
+    var i: u64 = 0;
+    while i < fixed_slot_pools.len {
+        if fixed_slot_pools[i].id == pool_id {
+            if fixed_slot_pools[i].alive {
+                return fixed_slot_pools[i].slot_size;
+            }
+            host_panic("fixed_slot_size: pool dead");
+        }
+        i = i + 1;
+    }
+    host_panic("fixed_slot_size: bad pool id");
+    return 0;
+}
+
 fn impl_roc_slot_pool_get_fixed(pool_id: u64, slot: u64, expected_size: u64) -> HostSlotPoolGetFixedResult {
-    // allocate a Roc list of expected_size, copy the slot bytes into it, return Ok(list)
-    ...
+    let base = fixed_slot_base(pool_id);
+    let slot_size = fixed_slot_size(pool_id);
+    if expected_size != slot_size {
+        host_panic("slot_pool_get_fixed: size mismatch");
+    }
+    let src = base + slot * slot_size;
+    let ptr = host_alloc(expected_size);
+    if expected_size > 0 {
+        memmove_u64(ptr, src, expected_size as i64);
+    }
+    return HostSlotPoolGetFixedResult {
+        p0: ptr,
+        p1: expected_size,
+        p2: expected_size,
+        tag: 1,
+        _pad0: 0, _pad1: 0, _pad2: 0, _pad3: 0, _pad4: 0, _pad5: 0, _pad6: 0,
+    };
 }
 
-fn impl_roc_slot_pool_set_fixed(pool_id: u64, slot: u64, list: RocList) -> HostSlotPoolSetFixedResult {
-    // copy list.bytes into the slot
-    ...
+fn impl_roc_slot_pool_set_fixed(pool_id: u64, slot: u64, list: RocList) -> HostSlicePoolDestroyResult {
+    let base = fixed_slot_base(pool_id);
+    let slot_size = fixed_slot_size(pool_id);
+    if list.length != slot_size {
+        host_panic("slot_pool_set_fixed: size mismatch");
+    }
+    let dst = base + slot * slot_size;
+    if list.bytes != 0 && list.length > 0 {
+        memmove_u64(dst, list.bytes, list.length as i64);
+    }
+    return ok_unit();
 }

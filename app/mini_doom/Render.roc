@@ -1,4 +1,5 @@
 import pf.Gfx
+import pf.SlicePool
 import Map
 import Game
 
@@ -17,18 +18,15 @@ Render := {}.
     fov : F32
     fov = 1.2
 
-    frame! : U64, List(U8), Map.State, Game.Model => Try({}, [GfxErr(Str)])
-    frame! = |win, bytes, map, game| {
-        # Sky
+    frame! : U64, SlicePool.Slice, Map.State, Game.Model => Try({}, [GfxErr(Str), WadErr(Str)])
+    frame! = |win, wad, map, game| {
         Gfx.clear!(win, 0.45, 0.55, 0.75, 1.0)
             .map_err(|GfxErr(e)| GfxErr(e))?
-        # Floor band
         Gfx.draw_rect!(win, 0, scr_h * 0.5, scr_w, scr_h * 0.5, 0.25, 0.22, 0.18, 1.0)
             .map_err(|GfxErr(e)| GfxErr(e))?
-        # Debug: forced red rect
         Gfx.draw_rect!(win, 8, 8, 40, 40, 1.0, 0.0, 0.0, 1.0)
             .map_err(|GfxErr(e)| GfxErr(e))?
-        draw_columns!(win, bytes, map, game, 0)?
+        draw_columns!(win, wad, map, game, 0)?
         draw_player_marker!(win)?
         Ok({})
     }
@@ -42,20 +40,20 @@ Render := {}.
         Ok({})
     }
 
-    draw_columns! : U64, List(U8), Map.State, Game.Model, U64 => Try({}, [GfxErr(Str)])
-    draw_columns! = |win, bytes, map, game, col| {
+    draw_columns! : U64, SlicePool.Slice, Map.State, Game.Model, U64 => Try({}, [GfxErr(Str), WadErr(Str)])
+    draw_columns! = |win, wad, map, game, col| {
         if col >= ray_count {
             Ok({})
         } else {
             t = (col.to_f32() / ray_count.to_f32()) - 0.5
             ang = game.player.yaw + t * fov
-            dist = cast_ray(bytes, map, game.player.x, game.player.y, ang)
+            dist = cast_ray!(wad, map, game.player.x, game.player.y, ang)?
             col_w = scr_w / ray_count.to_f32()
             x = col.to_f32() * col_w
             if dist < 1.0 {
-                draw_columns!(win, bytes, map, game, col + 1)
+                draw_columns!(win, wad, map, game, col + 1)
             } else if dist > 4000.0 {
-                draw_columns!(win, bytes, map, game, col + 1)
+                draw_columns!(win, wad, map, game, col + 1)
             } else {
                 scale = 12000.0 / dist
                 half0 = scale * 0.5
@@ -73,44 +71,40 @@ Render := {}.
                 b = 0.45 * shade
                 Gfx.draw_rect!(win, x, y0, col_w + 1.0, h, r, g, b, 1.0)
                     .map_err(|GfxErr(e)| GfxErr(e))?
-                draw_columns!(win, bytes, map, game, col + 1)
+                draw_columns!(win, wad, map, game, col + 1)
             }
         }
     }
 
-    cast_ray : List(U8), Map.State, F32, F32, F32 -> F32
-    cast_ray = |bytes, map, ox, oy, ang| {
-        cast_ray_go(bytes, map, 0, ox, oy, ang, 1.0e9)
+    cast_ray! : SlicePool.Slice, Map.State, F32, F32, F32 => Try(F32, [WadErr(Str)])
+    cast_ray! = |wad, map, ox, oy, ang| {
+        cast_ray_go!(wad, map, 0, ox, oy, ang, 1.0e9)
     }
 
-    cast_ray_go : List(U8), Map.State, U64, F32, F32, F32, F32 -> F32
-    cast_ray_go = |bytes, map, i, ox, oy, ang, best| {
+    cast_ray_go! : SlicePool.Slice, Map.State, U64, F32, F32, F32, F32 => Try(F32, [WadErr(Str)])
+    cast_ray_go! = |wad, map, i, ox, oy, ang, best| {
         if i >= map.ld_count {
-            best
+            Ok(best)
         } else {
-            match Map.get_line(bytes, map, i) {
-                Err(_) => best
-                Ok(line) => {
-                    solid = line_is_solid(line)
-                    if solid {
-                        dx = Game.cos_approx(ang) * 5000.0
-                        dy = Game.sin_approx(ang) * 5000.0
-                        hit = seg_intersect(
-                            ox, oy, ox + dx, oy + dy,
-                            line.ax, line.ay, line.bx, line.by,
-                        )
-                        match hit {
-                            None => cast_ray_go(bytes, map, i + 1, ox, oy, ang, best)
-                            Some(seg_t) => {
-                                dist = seg_t * 5000.0
-                                next = better_dist(dist, best)
-                                cast_ray_go(bytes, map, i + 1, ox, oy, ang, next)
-                            }
-                        }
-                    } else {
-                        cast_ray_go(bytes, map, i + 1, ox, oy, ang, best)
+            line = Map.get_line!(wad, map, i)?
+            solid = line_is_solid(line)
+            if solid {
+                dx = Game.cos_approx(ang) * 5000.0
+                dy = Game.sin_approx(ang) * 5000.0
+                hit = seg_intersect(
+                    ox, oy, ox + dx, oy + dy,
+                    line.ax, line.ay, line.bx, line.by,
+                )
+                match hit {
+                    None => cast_ray_go!(wad, map, i + 1, ox, oy, ang, best)
+                    Some(seg_t) => {
+                        dist = seg_t * 5000.0
+                        next = better_dist(dist, best)
+                        cast_ray_go!(wad, map, i + 1, ox, oy, ang, next)
                     }
                 }
+            } else {
+                cast_ray_go!(wad, map, i + 1, ox, oy, ang, best)
             }
         }
     }

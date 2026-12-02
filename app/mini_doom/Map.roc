@@ -1,3 +1,4 @@
+import pf.SlicePool
 import Wad
 
 Map := {}.
@@ -31,107 +32,57 @@ Map := {}.
         vx_size: 0,
     }
 
-    vertex_at : List(U8), State, U64 -> Try({ x : F32, y : F32 }, [WadErr(Str)])
-    vertex_at = |wad, map, idx| {
+    vertex_at! : SlicePool.Slice, State, U64 => Try({ x : F32, y : F32 }, [WadErr(Str)])
+    vertex_at! = |wad, map, idx| {
         off = map.vx_start + idx * 4
         if off + 4 > map.vx_start + map.vx_size {
             Err(WadErr("vertex oob"))
         } else {
-            match Wad.i16le_f32(wad, off) {
-                Err(e) => Err(e)
-                Ok(x) => {
-                    match Wad.i16le_f32(wad, off + 2) {
-                        Err(e) => Err(e)
-                        Ok(y) => Ok({ x, y })
-                    }
-                }
-            }
+            x = Wad.i16le_f32!(wad, off)?
+            y = Wad.i16le_f32!(wad, off + 2)?
+            Ok({ x, y })
         }
     }
 
-    get_line : List(U8), State, U64 -> Try(Line, [WadErr(Str)])
-    get_line = |wad, map, i| {
+    get_line! : SlicePool.Slice, State, U64 => Try(Line, [WadErr(Str)])
+    get_line! = |wad, map, i| {
         if i >= map.ld_count {
             Err(WadErr("linedef oob"))
         } else {
             off = map.ld_start + i * 14
-            match Wad.u16le(wad, off) {
-                Err(e) => Err(e)
-                Ok(ai) => {
-                    match Wad.u16le(wad, off + 2) {
-                        Err(e) => Err(e)
-                        Ok(bi) => {
-                            match Wad.u16le(wad, off + 4) {
-                                Err(e) => Err(e)
-                                Ok(flags) => {
-                                    match Wad.u16le(wad, off + 6) {
-                                        Err(e) => Err(e)
-                                        Ok(special) => {
-                                            match Wad.u16le(wad, off + 8) {
-                                                Err(e) => Err(e)
-                                                Ok(tag) => {
-                                                    match Wad.u16le(wad, off + 10) {
-                                                        Err(e) => Err(e)
-                                                        Ok(front) => {
-                                                            match Wad.u16le(wad, off + 12) {
-                                                                Err(e) => Err(e)
-                                                                Ok(back) => {
-                                                                    match vertex_at(wad, map, ai) {
-                                                                        Err(e) => Err(e)
-                                                                        Ok(va) => {
-                                                                            match vertex_at(wad, map, bi) {
-                                                                                Err(e) => Err(e)
-                                                                                Ok(vb) => {
-                                                                                    Ok({
-                                                                                        ax: va.x,
-                                                                                        ay: va.y,
-                                                                                        bx: vb.x,
-                                                                                        by: vb.y,
-                                                                                        flags,
-                                                                                        special,
-                                                                                        tag,
-                                                                                        front,
-                                                                                        back,
-                                                                                    })
-                                                                                }
-                                                                            }
-                                                                        }
-                                                                    }
-                                                                }
-                                                            }
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
+            ai = Wad.u16le!(wad, off)?
+            bi = Wad.u16le!(wad, off + 2)?
+            flags = Wad.u16le!(wad, off + 4)?
+            special = Wad.u16le!(wad, off + 6)?
+            tag = Wad.u16le!(wad, off + 8)?
+            front = Wad.u16le!(wad, off + 10)?
+            back = Wad.u16le!(wad, off + 12)?
+            va = vertex_at!(wad, map, ai)?
+            vb = vertex_at!(wad, map, bi)?
+            Ok({
+                ax: va.x,
+                ay: va.y,
+                bx: vb.x,
+                by: vb.y,
+                flags,
+                special,
+                tag,
+                front,
+                back,
+            })
         }
     }
 
-    load : List(U8), Wad.Loaded -> Try(State, [WadErr(Str)])
-    load = |wad, loaded| {
-        match Wad.records_info(wad, loaded, "LINEDEFS", 14) {
-            Err(e) => Err(e)
-            Ok(ld) => {
-                match Wad.records_info(wad, loaded, "VERTEXES", 4) {
-                    Err(e) => Err(e)
-                    Ok(vx) => {
-                        Ok({
-                            ld_start: ld.start,
-                            ld_size: ld.size,
-                            ld_count: ld.size / 14,
-                            vx_start: vx.start,
-                            vx_size: vx.size,
-                        })
-                    }
-                }
-            }
-        }
+    load! : SlicePool.Slice, Wad.Loaded => Try(State, [WadErr(Str)])
+    load! = |wad, loaded| {
+        ld = Wad.records_info!(wad, loaded, "LINEDEFS", 14)?
+        vx = Wad.records_info!(wad, loaded, "VERTEXES", 4)?
+        Ok({
+            ld_start: ld.start,
+            ld_size: ld.size,
+            ld_count: ld.size / 14,
+            vx_start: vx.start,
+            vx_size: vx.size,
+        })
     }
 }

@@ -1,3 +1,4 @@
+import pf.SlicePool
 import Wad
 import Map
 
@@ -32,47 +33,28 @@ Game := {}.
         actors: [],
     }
 
-    load_from_things : List(U8) -> Try(Model, [WadErr(Str)])
-    load_from_things = |things| {
-        load_things_go(things, 0, init_empty)
+    ## `things` is a Wad.Lump describing a range inside `wad` (no List copy).
+    load_from_things! : SlicePool.Slice, Wad.Lump => Try(Model, [WadErr(Str)])
+    load_from_things! = |wad, things| {
+        load_things_go!(wad, things, 0, init_empty)
     }
 
-    load_player_start : List(U8) -> Try(Model, [WadErr(Str)])
-    load_player_start = |things| {
-        load_from_things(things)
-    }
-
-    load_things_go : List(U8), U64, Model -> Try(Model, [WadErr(Str)])
-    load_things_go = |data, i, model| {
-        if i + 10 > List.len(data) {
+    load_things_go! : SlicePool.Slice, Wad.Lump, U64, Model => Try(Model, [WadErr(Str)])
+    load_things_go! = |wad, things, i, model| {
+        if i + 10 > things.size {
             if model.have_start {
                 Ok(model)
             } else {
                 Err(WadErr("no player start (thing type 1)"))
             }
         } else {
-            match Wad.i16le_f32(data, i) {
-                Err(e) => Err(e)
-                Ok(px) => {
-                    match Wad.i16le_f32(data, i + 2) {
-                        Err(e) => Err(e)
-                        Ok(py) => {
-                            match Wad.i16le_f32(data, i + 4) {
-                                Err(e) => Err(e)
-                                Ok(angle_deg) => {
-                                    match Wad.u16le(data, i + 6) {
-                                        Err(e) => Err(e)
-                                        Ok(kind) => {
-                                            next_model = apply_thing(model, px, py, angle_deg, kind)
-                                            load_things_go(data, i + 10, next_model)
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
+            at = things.start + i
+            px = Wad.i16le_f32!(wad, at)?
+            py = Wad.i16le_f32!(wad, at + 2)?
+            angle_deg = Wad.i16le_f32!(wad, at + 4)?
+            kind = Wad.u16le!(wad, at + 6)?
+            next_model = apply_thing(model, px, py, angle_deg, kind)
+            load_things_go!(wad, things, i + 10, next_model)
         }
     }
 
@@ -169,41 +151,38 @@ Game := {}.
         }
     }
 
-    blocked_by_lines : List(U8), Map.State, F32, F32, F32, F32 -> Bool
-    blocked_by_lines = |bytes, map, x0, y0, x1, y1| {
-        blocked_go(bytes, map, 0, x0, y0, x1, y1)
+    blocked_by_lines! : SlicePool.Slice, Map.State, F32, F32, F32, F32 => Try(Bool, [WadErr(Str)])
+    blocked_by_lines! = |wad, map, x0, y0, x1, y1| {
+        blocked_go!(wad, map, 0, x0, y0, x1, y1)
     }
 
-    blocked_go : List(U8), Map.State, U64, F32, F32, F32, F32 -> Bool
-    blocked_go = |bytes, map, i, x0, y0, x1, y1| {
+    blocked_go! : SlicePool.Slice, Map.State, U64, F32, F32, F32, F32 => Try(Bool, [WadErr(Str)])
+    blocked_go! = |wad, map, i, x0, y0, x1, y1| {
         if i >= map.ld_count {
-            False
+            Ok(False)
         } else {
-            match Map.get_line(bytes, map, i) {
-                Err(_) => False
-                Ok(line) => {
-                    if line_blocks(line) {
-                        if segs_cross(x0, y0, x1, y1, line.ax, line.ay, line.bx, line.by) {
-                            True
-                        } else {
-                            blocked_go(bytes, map, i + 1, x0, y0, x1, y1)
-                        }
-                    } else {
-                        blocked_go(bytes, map, i + 1, x0, y0, x1, y1)
-                    }
+            line = Map.get_line!(wad, map, i)?
+            if line_blocks(line) {
+                if segs_cross(x0, y0, x1, y1, line.ax, line.ay, line.bx, line.by) {
+                    Ok(True)
+                } else {
+                    blocked_go!(wad, map, i + 1, x0, y0, x1, y1)
                 }
+            } else {
+                blocked_go!(wad, map, i + 1, x0, y0, x1, y1)
             }
         }
     }
 
-    try_move : List(U8), Model, Map.State, F32, F32 -> Model
-    try_move = |bytes, model, map, dx, dy| {
+    try_move! : SlicePool.Slice, Model, Map.State, F32, F32 => Try(Model, [WadErr(Str)])
+    try_move! = |wad, model, map, dx, dy| {
         nx = model.player.x + dx
         ny = model.player.y + dy
-        if blocked_by_lines(bytes, map, model.player.x, model.player.y, nx, ny) {
-            model
+        blocked = blocked_by_lines!(wad, map, model.player.x, model.player.y, nx, ny)?
+        if blocked {
+            Ok(model)
         } else {
-            {
+            Ok({
                 player: {
                     x: nx,
                     y: ny,
@@ -213,15 +192,15 @@ Game := {}.
                 },
                 have_start: model.have_start,
                 actors: model.actors,
-            }
+            })
         }
     }
 
-    try_forward : List(U8), Model, Map.State, F32 -> Model
-    try_forward = |bytes, model, map, dist| {
+    try_forward! : SlicePool.Slice, Model, Map.State, F32 => Try(Model, [WadErr(Str)])
+    try_forward! = |wad, model, map, dist| {
         dx = dist * cos_approx(model.player.yaw)
         dy = dist * sin_approx(model.player.yaw)
-        try_move(bytes, model, map, dx, dy)
+        try_move!(wad, model, map, dx, dy)
     }
 
     wrap_pi : F32 -> F32
@@ -273,19 +252,19 @@ Game := {}.
         }
     }
 
-    smoke_walk : List(U8), Model, Map.State, U64 -> Model
-    smoke_walk = |bytes, model, map, steps| {
-        smoke_walk_go(bytes, model, map, steps)
+    smoke_walk! : SlicePool.Slice, Model, Map.State, U64 => Try(Model, [WadErr(Str)])
+    smoke_walk! = |wad, model, map, steps| {
+        smoke_walk_go!(wad, model, map, steps)
     }
 
-    smoke_walk_go : List(U8), Model, Map.State, U64 -> Model
-    smoke_walk_go = |bytes, model, map, left| {
+    smoke_walk_go! : SlicePool.Slice, Model, Map.State, U64 => Try(Model, [WadErr(Str)])
+    smoke_walk_go! = |wad, model, map, left| {
         if left == 0 {
-            model
+            Ok(model)
         } else {
             m1 = turn(model, 0.05)
-            m2 = try_forward(bytes, m1, map, 8)
-            smoke_walk_go(bytes, m2, map, left - 1)
+            m2 = try_forward!(wad, m1, map, 8)?
+            smoke_walk_go!(wad, m2, map, left - 1)
         }
     }
 }

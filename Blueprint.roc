@@ -1,8 +1,30 @@
 app [config] {
-    pf: platform "https://github.com/lukewilliamboswell/roc-blueprint/releases/download/0.11.0/EuSPs8vc71qJNFg29YzegvVRL1bR9pKqUYDHFiSCPTQ1.tar.zst",
+    pf: platform "https://github.com/lukewilliamboswell/roc-blueprint/releases/download/0.14.1/G2veMusZmn6j9C9kWKES8ezNGRKUWBxRzoJgUyjeJMya.tar.zst",
 }
 
+import pf.Config
 import pf.Recipes
+import pf.System
+
+# Roc 0.1.0 release archives (https://github.com/roc-lang/roc/releases/tag/0.1.0)
+roc : System -> Config.Download
+roc = |system| {
+    roc_tag = "0.1.0"
+    base = "https://github.com/roc-lang/roc/releases/download/${roc_tag}"
+    match system {
+        "x86_64-linux" =>
+            Archive("${base}/roc-linux_x86_64-${roc_tag}.tar.gz", TarGz, "roc-linux_x86_64-${roc_tag}/roc")
+        "aarch64-linux" =>
+            Archive("${base}/roc-linux_arm64-${roc_tag}.tar.gz", TarGz, "roc-linux_arm64-${roc_tag}/roc")
+        "aarch64-darwin" =>
+            Archive("${base}/roc-macos_apple_silicon-${roc_tag}.tar.gz", TarGz, "roc-macos_apple_silicon-${roc_tag}/roc")
+        "x86_64-darwin" =>
+            Archive("${base}/roc-macos_x86_64-${roc_tag}.tar.gz", TarGz, "roc-macos_x86_64-${roc_tag}/roc")
+        "x86_64-windows" =>
+            Archive("${base}/roc-windows_x86_64-${roc_tag}.zip", Zip, "roc-windows_x86_64-${roc_tag}/roc.exe")
+        _ => Unavailable
+    }
+}
 
 config = [
     Name("goose-roc"),
@@ -12,7 +34,7 @@ config = [
 
     Environment("dev", [
         Programs([
-            Fetch("roc", Recipes.roc_nightly("nightly-2026-10-28-bad769b")),
+            Fetch("roc", roc),
         ]),
         Tools([
             "goose#goose",

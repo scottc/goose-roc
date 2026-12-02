@@ -13,37 +13,37 @@ SlotPool := {}.
 
     create_fixed! : U64, U64 => Try(Pool, [PoolErr(Str)])
     create_fixed! = |slot_size, capacity| {
-        id = Host.slot_pool_create_fixed!(slot_size, capacity)
-            .map_err(|PoolErr(msg)| PoolErr(msg))?
-        Ok({ id })
+        Host.slot_pool_create_fixed!(slot_size, capacity)
+            .map_ok(|id| { id: id })
+            .map_err(|PoolErr(msg)| PoolErr(msg))
     }
 
     create_var! : U64 => Try(Pool, [PoolErr(Str)])
     create_var! = |capacity_hint_bytes| {
-        id = Host.slot_pool_create_var!(capacity_hint_bytes)
-            .map_err(|PoolErr(msg)| PoolErr(msg))?
-        Ok({ id })
+        Host.slot_pool_create_var!(capacity_hint_bytes)
+            .map_ok(|id| { id: id })
+            .map_err(|PoolErr(msg)| PoolErr(msg))
     }
 
     destroy! : Pool => Try({}, [PoolErr(Str)])
     destroy! = |pool| {
         Host.slot_pool_destroy!(pool.id)
-            .map_err(|PoolErr(msg)| PoolErr(msg))?
-        Ok({})
+            .map_ok(|_| {})
+            .map_err(|PoolErr(msg)| PoolErr(msg))
     }
 
     alloc_fixed! : Pool => Try(Index, [PoolErr(Str)])
     alloc_fixed! = |pool| {
-        slot = Host.slot_pool_alloc_fixed!(pool.id)
-            .map_err(|PoolErr(msg)| PoolErr(msg))?
-        Ok({ pool_id: pool.id, slot })
+        Host.slot_pool_alloc_fixed!(pool.id)
+            .map_ok(|slot| { pool_id: pool.id, slot: slot })
+            .map_err(|PoolErr(msg)| PoolErr(msg))
     }
 
     alloc_var! : Pool, U64 => Try(Index, [PoolErr(Str)])
     alloc_var! = |pool, bytes| {
-        slot = Host.slot_pool_alloc_var!(pool.id, bytes)
-            .map_err(|PoolErr(msg)| PoolErr(msg))?
-        Ok({ pool_id: pool.id, slot })
+        Host.slot_pool_alloc_var!(pool.id, bytes)
+            .map_ok(|slot| { pool_id: pool.id, slot: slot })
+            .map_err(|PoolErr(msg)| PoolErr(msg))
     }
 
     free! : Pool, Index => Try({}, [PoolErr(Str)])
@@ -52,8 +52,8 @@ SlotPool := {}.
             Err(PoolErr("index from different pool"))
         } else {
             Host.slot_pool_free!(pool.id, idx.slot)
-                .map_err(|PoolErr(msg)| PoolErr(msg))?
-            Ok({})
+                .map_ok(|_| {})
+                .map_err(|PoolErr(msg)| PoolErr(msg))
         }
     }
 
@@ -63,7 +63,7 @@ SlotPool := {}.
             Err(PoolErr("index from different pool"))
         } else {
             Host.slot_pool_get_fixed!(pool.id, idx.slot, expected_size)
-                .map_err(|PoolErr(msg)| PoolErr(msg))?
+                .map_err(|PoolErr(msg)| PoolErr(msg))
         }
     }
 
@@ -73,8 +73,8 @@ SlotPool := {}.
             Err(PoolErr("index from different pool"))
         } else {
             Host.slot_pool_set_fixed!(pool.id, idx.slot, bytes)
-                .map_err(|PoolErr(msg)| PoolErr(msg))?
-            Ok({})
+                .map_ok(|_| {})
+                .map_err(|PoolErr(msg)| PoolErr(msg))
         }
     }
 }

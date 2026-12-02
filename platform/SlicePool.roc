@@ -14,28 +14,28 @@ SlicePool := {}.
 
     create! : U64 => Try(Pool, [PoolErr(Str)])
     create! = |capacity_hint| {
-        id = Host.slice_pool_create!(capacity_hint)
-            .map_err(|PoolErr(msg)| PoolErr(msg))?
-        Ok({ id })
+        Host.slice_pool_create!(capacity_hint)
+            .map_ok(|id| { id: id })
+            .map_err(|PoolErr(msg)| PoolErr(msg))
     }
 
     destroy! : Pool => Try({}, [PoolErr(Str)])
     destroy! = |pool| {
         Host.slice_pool_destroy!(pool.id)
-            .map_err(|PoolErr(msg)| PoolErr(msg))?
-        Ok({})
+            .map_ok(|_| {})
+            .map_err(|PoolErr(msg)| PoolErr(msg))
     }
 
     alloc! : Pool, U64 => Try(Slice, [PoolErr(Str)])
-    alloc! = |pool, len| {
-        Host.slice_pool_alloc!(pool.id, len)
-            .map_err(|PoolErr(msg)| PoolErr(msg))?
+    alloc! = |pool, size| {
+        Host.slice_pool_alloc!(pool.id, size)
+            .map_err(|PoolErr(msg)| PoolErr(msg))
     }
 
     from_list! : Pool, List(U8) => Try(Slice, [PoolErr(Str)])
     from_list! = |pool, bytes| {
         Host.slice_pool_from_list!(pool.id, bytes)
-            .map_err(|PoolErr(msg)| PoolErr(msg))?
+            .map_err(|PoolErr(msg)| PoolErr(msg))
     }
 
     len : Slice -> U64
@@ -47,7 +47,7 @@ SlicePool := {}.
             Err(OutOfBounds)
         } else {
             Host.slice_pool_get_byte!(s.pool_id, s.offset + i)
-                .map_err(|PoolErr(msg)| PoolErr(msg))?
+                .map_err(|PoolErr(msg)| PoolErr(msg))
         }
     }
 }

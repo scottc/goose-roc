@@ -2,36 +2,36 @@
 	(fetched ((
 		(name "roc")
 		(obtained Both)
-		(served ())
-		(sha256 "aeacbeb60f273ea85657a003e2ec39461595f3261bb69c9e16ea18a6563ae8d9")
-		(size 74712401)
+		(served ("release-assets.githubusercontent.com"))
+		(sha256 "40f3e43f762dbf18597201739a6f645badcd05edbf9ea353805c5453a9336cfd")
+		(size 95016159)
 		(system "x86_64-linux")
-		(urls ("https://github.com/roc-lang/nightlies/releases/download/nightly-2026-10-28-bad769b/roc_nightly-linux_x86_64-2026-10-28-bad769b.tar.gz"))
-		(witness "https://api.github.com/repos/roc-lang/nightlies/releases/tags/nightly-2026-10-28-bad769b")) (
+		(urls ("https://github.com/roc-lang/roc/releases/download/0.1.0/roc-linux_x86_64-0.1.0.tar.gz"))
+		(witness "https://api.github.com/repos/roc-lang/roc/releases/tags/0.1.0")) (
 		(name "roc")
 		(obtained Published)
 		(served ())
-		(sha256 "0f51a80492b70b4c282f0b9577d74d29ead4000024bc7db04a308d6102e82aef")
-		(size 71511095)
+		(sha256 "635c38a0128fdc77cfe4f225ecd2e213e24f04fe65e3ccbafea5ca20e041d01f")
+		(size 91136016)
 		(system "aarch64-linux")
-		(urls ("https://github.com/roc-lang/nightlies/releases/download/nightly-2026-10-28-bad769b/roc_nightly-linux_arm64-2026-10-28-bad769b.tar.gz"))
-		(witness "https://api.github.com/repos/roc-lang/nightlies/releases/tags/nightly-2026-10-28-bad769b")) (
+		(urls ("https://github.com/roc-lang/roc/releases/download/0.1.0/roc-linux_arm64-0.1.0.tar.gz"))
+		(witness "https://api.github.com/repos/roc-lang/roc/releases/tags/0.1.0")) (
 		(name "roc")
 		(obtained Published)
 		(served ())
-		(sha256 "292c8059591819468ba07dc694c8248685ddd76e259d031cbd07e7c6c9dea16a")
-		(size 75658583)
+		(sha256 "12ac24a0eea147134d74b060746388e7f1981db996c2fbeb47c21f2fafd9ca45")
+		(size 98143815)
 		(system "x86_64-darwin")
-		(urls ("https://github.com/roc-lang/nightlies/releases/download/nightly-2026-10-28-bad769b/roc_nightly-macos_x86_64-2026-10-28-bad769b.tar.gz"))
-		(witness "https://api.github.com/repos/roc-lang/nightlies/releases/tags/nightly-2026-10-28-bad769b")) (
+		(urls ("https://github.com/roc-lang/roc/releases/download/0.1.0/roc-macos_x86_64-0.1.0.tar.gz"))
+		(witness "https://api.github.com/repos/roc-lang/roc/releases/tags/0.1.0")) (
 		(name "roc")
 		(obtained Published)
 		(served ())
-		(sha256 "69939f3535b2977465379e806a196affedbc65310545479d5a638ef6d15304c7")
-		(size 71588923)
+		(sha256 "6143ed7eb2b5bebaefa6c4b48f97dede0e97644d4fde076b6258076cbecfc504")
+		(size 92613033)
 		(system "aarch64-darwin")
-		(urls ("https://github.com/roc-lang/nightlies/releases/download/nightly-2026-10-28-bad769b/roc_nightly-macos_apple_silicon-2026-10-28-bad769b.tar.gz"))
-		(witness "https://api.github.com/repos/roc-lang/nightlies/releases/tags/nightly-2026-10-28-bad769b"))))
+		(urls ("https://github.com/roc-lang/roc/releases/download/0.1.0/roc-macos_apple_silicon-0.1.0.tar.gz"))
+		(witness "https://api.github.com/repos/roc-lang/roc/releases/tags/0.1.0"))))
 	(format (
 		(major 2)
 		(minor 0)))
@@ -125,15 +125,15 @@
 						(name "locked")
 						(value (Attrs ((
 							(name "lastModified")
-							(value (Int 1794042290))) (
+							(value (Int 1796087880))) (
 							(name "narHash")
-							(value (Str "sha256-ziZn2PvCJE5JEEpqTdxXwJpPB+L3YqoCpTAMCzyaP3U="))) (
+							(value (Str "sha256-P2MPChVGraSc3Lt8RCUpTwu07reSinLxqmVV/rzq2io="))) (
 							(name "owner")
 							(value (Str "NixOS"))) (
 							(name "repo")
 							(value (Str "nixpkgs"))) (
 							(name "rev")
-							(value (Str "f4a03c008967841f2a0b3cb7c436fc6fc31671f6"))) (
+							(value (Str "c555305170f8bdcc9d420912c04cdf3d6d61d08c"))) (
 							(name "type")
 							(value (Str "github"))))))) (
 						(name "original")
@@ -223,11 +223,11 @@
 				(ref "github:NixOS/nixpkgs/nixos-unstable")
 				(version 1))))))))
 	(sources ((
-		(digest "sha256:ce2667d8fbc2244e49104a6a4ddc57c09a4f07e2f762aa02a5300c0b3c9a3f75")
+		(digest "sha256:3f630f0a1546ada49cdcbb7c4425294f0bb4eeb7928a72f1aa6555febceada2a")
 		(name "nix")
 		(provider "nix")
 		(ref "github:NixOS/nixpkgs/nixos-unstable")
-		(rev "f4a03c008967841f2a0b3cb7c436fc6fc31671f6")) (
+		(rev "c555305170f8bdcc9d420912c04cdf3d6d61d08c")) (
 		(digest "sha256:20744012d063c1ef72c9ec00143cd346065b0e4b787bbdf48c9b09ffa473feb9")
 		(name "goose")
 		(provider "nix")

@@ -297,6 +297,14 @@ type_repr_to_goose = |type_table, duplicate_records, duplicate_tags, preferred_n
     }
 }
 
+## True when the Roc type is unit (no useful return value for Goose).
+type_id_is_unit : TypeTable, U64 -> Bool
+type_id_is_unit = |type_table, type_id|
+    match type_table.get(type_id) {
+        RocUnit => True
+        _ => False
+    }
+
 resolve_tag_union_type : TypeTable, List(Str), List(Str), TypeNamePlan.PreferredNames, U64, TagUnionRepr -> Str
 resolve_tag_union_type = |type_table, duplicate_records, duplicate_tags, preferred_names, type_id, tu|
     match TypeTable.single_variant_payload(tu) {
@@ -313,21 +321,6 @@ resolve_tag_union_type = |type_table, duplicate_records, duplicate_tags, preferr
 # =============================================================================
 # File assembly
 # =============================================================================
-
-generate_goose_file : List(HostedFunctionInfo), TypeTable, List(ProvidesEntry) -> Str
-generate_goose_file = |hosted_functions, type_table, provides_list| {
-    duplicate_records = duplicate_record_names(type_table)
-    duplicate_tags = duplicate_tag_union_names(type_table)
-    preferred_names = preferred_type_names(hosted_functions, provides_list, type_table, duplicate_records, duplicate_tags)
-
-    file_header
-        .concat(core_types_section)
-        .concat(generate_type_decls(type_table, duplicate_records, duplicate_tags, preferred_names))
-        .concat(runtime_symbols_section)
-        .concat(generate_hosted_exports(hosted_functions, type_table, duplicate_records, duplicate_tags, preferred_names))
-        .concat(generate_provides_externs(provides_list, type_table, duplicate_records, duplicate_tags, preferred_names))
-        .concat(file_footer)
-}
 
 file_header : Str
 file_header =
@@ -359,36 +352,6 @@ core_types_section =
     \\struct RocVec128 {
     \\    lo: u64,
     \\    hi: u64,
-    \\}
-    \\
-    \\
-
-runtime_symbols_section : Str
-runtime_symbols_section =
-    \\// ---- Runtime exports → impl_* (host_impl.goose) ----
-    \\
-    \\export "roc_alloc" fn roc_alloc(size: u64, alignment: u32) -> u64 {
-    \\    impl_roc_alloc(size, alignment)
-    \\}
-    \\
-    \\export "roc_dealloc" fn roc_dealloc(ptr: u64, alignment: u32) {
-    \\    impl_roc_dealloc(ptr, alignment)
-    \\}
-    \\
-    \\export "roc_realloc" fn roc_realloc(ptr: u64, new_size: u64, old_size: u64, alignment: u32) -> u64 {
-    \\    impl_roc_realloc(ptr, new_size, old_size, alignment)
-    \\}
-    \\
-    \\export "roc_dbg" fn roc_dbg(loc: u64, msg: u64) {
-    \\    impl_roc_dbg(loc, msg)
-    \\}
-    \\
-    \\export "roc_expect_failed" fn roc_expect_failed(loc: u64, msg: u64) {
-    \\    impl_roc_expect_failed(loc, msg)
-    \\}
-    \\
-    \\export "roc_crashed" fn roc_crashed(msg: u64) {
-    \\    impl_roc_crashed(msg)
     \\}
     \\
     \\
@@ -565,33 +528,42 @@ goose_tag_union_decl = |preferred_names, duplicate_tags, type_id, tu, layout| {
 generate_hosted_exports : List(HostedFunctionInfo), TypeTable, List(Str), List(Str), TypeNamePlan.PreferredNames -> Str
 generate_hosted_exports = |hosted_functions, type_table, duplicate_records, duplicate_tags, preferred_names| {
     if List.is_empty(hosted_functions) {
-        return "// (no hosted functions)\n"
-    }
+        "// (no hosted functions)\n"
+    } else {
+        var $out = "// ---- Hosted exports → impl_* (host_impl.goose) ----\n\n"
+        arg_shape = ArgShape.from_table(type_table)
 
-    var $out = "// ---- Hosted exports → impl_* (host_impl.goose) ----\n\n"
-    arg_shape = ArgShape.from_table(type_table)
+        for func in hosted_functions {
+            type_ids = arg_shape.positional_non_unit_type_ids(func.arg_type_ids)
+            params = goose_param_list(type_table, duplicate_records, duplicate_tags, preferred_names, type_ids)
+            arg_names = goose_arg_names(type_ids)
+            is_unit = type_id_is_unit(type_table, func.ret_type_id)
+            ret = type_id_to_goose(type_table, duplicate_records, duplicate_tags, preferred_names, func.ret_type_id)
+            impl = "impl_${func.ffi_symbol}"
 
-    for func in hosted_functions {
-        type_ids = arg_shape.positional_non_unit_type_ids(func.arg_type_ids)
-        params = goose_param_list(type_table, duplicate_records, duplicate_tags, preferred_names, type_ids)
-        arg_names = goose_arg_names(type_ids)
-        ret = type_id_to_goose(type_table, duplicate_records, duplicate_tags, preferred_names, func.ret_type_id)
-        impl = "impl_${func.ffi_symbol}"
-        doc =
-            \\// Hosted: ${func.name}
-            \\// Roc: ${func.type_str}
-            \\// Symbol: ${func.ffi_symbol}
-            \\
-        stub =
-            \\export "${func.ffi_symbol}" fn ${func.ffi_symbol}(${params}) -> ${ret} {
-            \\    ${impl}(${arg_names})
-            \\}
-            \\
-            \\
-        $out = Str.concat($out, doc)
-        $out = Str.concat($out, stub)
+            ret_clause = if is_unit { "" } else { " -> ${ret}" }
+            body =
+                if is_unit {
+                    "    ${impl}(${arg_names});\n"
+                } else {
+                    "    ${impl}(${arg_names})\n"
+                }
+
+            doc =
+                \\// Hosted: ${func.name}
+                \\// Roc: ${func.type_str}
+                \\// Symbol: ${func.ffi_symbol}
+                \\
+            stub =
+                \\export "${func.ffi_symbol}" fn ${func.ffi_symbol}(${params})${ret_clause} {
+                \\${body}}
+                \\
+                \\
+            $out = Str.concat($out, doc)
+            $out = Str.concat($out, stub)
+        }
+        $out
     }
-    $out
 }
 
 ## "arg0: RocStr, arg1: u64"
