@@ -34,7 +34,7 @@ main! = |_args| {
         .map_err(|StdoutErr(e)| StdoutErr(e))?
 
     pool =
-        SlicePool.create!(file_bytes |> List.len())
+        SlicePool.create!(List.len(file_bytes))
             .map_err(|PoolErr(e)| PoolErr(e))?
 
     wad =
@@ -61,15 +61,20 @@ main! = |_args| {
     Stdout.line!("things...")
         .map_err(|StdoutErr(e)| StdoutErr(e))?
 
+    things_lump =
+        Wad.lump_info!(wad, loaded, "THINGS")
+            .map_err(|WadErr(e)| WadErr(e))?
+
     game0 =
-        Game.load_from_things!(wad, loaded, map)
+        Game.load_from_things!(wad, things_lump)
             .map_err(|WadErr(e)| WadErr(e))?
 
     Stdout.line!("game...")
         .map_err(|StdoutErr(e)| StdoutErr(e))?
 
+    n_actors = List.len(game0.actors)
     Stdout.line!(
-        "mini doom: actors=${List.len(game0.actors).to_str()} at (${game0.player.x.to_str()}, ${game0.player.y.to_str()})",
+        "mini doom: actors=${n_actors.to_str()} at (${game0.player.x.to_str()}, ${game0.player.y.to_str()})",
     )
         .map_err(|StdoutErr(e)| StdoutErr(e))?
 
@@ -132,7 +137,8 @@ key_turn! = |win, game| {
     right =
         Gfx.key_down!(win, "Right")
             .map_err(|GfxErr(e)| GfxErr(e))?
-    turn_speed = 0.06
+    turn_speed : F32
+    turn_speed = 0.06.F32
     yaw2 =
         if left {
             game.player.yaw + turn_speed
@@ -144,12 +150,17 @@ key_turn! = |win, game| {
     player2 = {
         x: game.player.x,
         y: game.player.y,
+        z: game.player.z,
         yaw: yaw2,
+        health: game.player.health,
     }
-    Ok({
-        player: player2,
-        actors: game.actors,
-    })
+    Ok(
+        {
+            player: player2,
+            actors: game.actors,
+            have_start: game.have_start,
+        },
+    )
 }
 
 key_move! :
@@ -165,19 +176,22 @@ key_move! = |win, wad, map, game| {
     back =
         Gfx.key_down!(win, "S")
             .map_err(|GfxErr(e)| GfxErr(e))?
-    speed = 8.0
+    speed : F32
+    speed = 8.0.F32
+    zero : F32
+    zero = 0.0.F32
     dist =
         if forward {
             speed
         } else if back {
             -speed
         } else {
-            0.0
+            zero
         }
-    if dist == 0.0 {
+    if dist == zero {
         Ok(game)
     } else {
-        Game.try_forward!(wad, map, game, dist)
+        Game.try_forward!(wad, game, map, dist)
             .map_err(|WadErr(e)| WadErr(e))
     }
 }

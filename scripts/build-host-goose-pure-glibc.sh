@@ -7,7 +7,7 @@ BUILD="$ROOT/build/goose-pure-glibc"
 CACHE="${GOOSE_HOME:-$HOME/.cache/goose-home}"
 mkdir -p "$OUT" "$BUILD"
 
-ZIG_CC=(zig cc -target x86_64-linux-gnu -O2 -fno-stack-protector -D_FORTIFY_SOURCE=0)
+ZIG_CC=(zig cc -target x86_64-linux-gnu -O2 -fno-stack-protector -D_FORTIFY_SOURCE=0 -Wno-parentheses-equality)
 
 echo "==> roc glue"
 roc glue "$ROOT/glue/GooseGlue.roc" "$BUILD/" "$ROOT/platform/main.roc"
@@ -30,59 +30,24 @@ echo "==> concat"
 cat "$TYPES" "$IMPL" "${BRIDGES[@]}" "$EXPORTS" > "$BUILD/host_all.goose"
 
 echo "==> goose --standalone"
+# gfx host needs shaders compiled into the standalone image
 goose --standalone --stack-reserve 16G --header "$BUILD/host.h" -o "$BUILD/host.c" "$BUILD/host_all.goose"
 
 echo "==> zig cc (x86_64-linux-gnu)"
 "${ZIG_CC[@]}" -c "$BUILD/host.c" -o "$BUILD/host.o"
 [[ -f "$HOST/gs_ffi_polyfill.c" ]] && "${ZIG_CC[@]}" -c "$HOST/gs_ffi_polyfill.c" -o "$BUILD/gs_ffi_polyfill.o"
+#[[ -f "$HOST/gs_gfx_upload.c" ]] && "${ZIG_CC[@]}" -c "$HOST/gs_gfx_upload.c" -o "$BUILD/gs_gfx_upload.o"
 "${ZIG_CC[@]}" -c "$HOST/entry.c" -o "$BUILD/entry.o"
 
 OBJS=("$BUILD/host.o" "$BUILD/entry.o")
 [[ -f "$BUILD/gs_ffi_polyfill.o" ]] && OBJS+=("$BUILD/gs_ffi_polyfill.o")
+#[[ -f "$BUILD/gs_gfx_upload.o" ]] && OBJS+=("$BUILD/gs_gfx_upload.o")
 ar rcs "$OUT/libhost.a" "${OBJS[@]}"
 echo "==> ar $OUT/libhost.a"
-
-# --- gfx static libs from GOOSE_HOME package build (v2026.4) ---
-stage_one() {
-  local name="$1"
-  local found
-  found=$(find "$CACHE" -type f -name "$name" 2>/dev/null | head -1 || true)
-  if [[ -z "$found" ]]; then
-    echo "error: missing $name under $CACHE" >&2
-    echo "  Build gfx once:  cd app/mini_doom && goose build mini_doom.goose" >&2
-    echo "  (needs cmake + X11/xcb headers in PATH)" >&2
-    exit 1
-  fi
-  cp -f "$found" "$OUT/$name"
-  echo "  $name <- $found"
-}
-
-# echo "==> goose gfx (.a from GOOSE_HOME)"
-# # Prefer response file if goose can emit it after package build
-# if RSP=$(goose --gfx-link cc 2>/dev/null) && [[ -f "$RSP" ]]; then
-#   echo "  link-cc.rsp: $RSP"
-#   # copy every .a named in the rsp that exists
-#   while read -r tok; do
-#     case "$tok" in
-#       *.a)
-#         if [[ -f "$tok" ]]; then
-#           cp -f "$tok" "$OUT/$(basename "$tok")"
-#           echo "  $(basename "$tok")"
-#         fi
-#         ;;
-#     esac
-#   done < <(tr ' \t' '\n' < "$RSP" | grep '\.a$' || true)
-# else
-#   stage_one libgoose_gfx.a
-#   stage_one libgoose_audio.a
-#   stage_one libgoose_ui.a
-#   stage_one libSDL3.a
-# fi
 
 echo "==> goose gfx (.a)"
 bash "$ROOT/scripts/stage-goose-gfx-libs.sh"
 
-# --- CRT + dynamic glibc (same as before) ---
 echo "==> CRT (zig libc)"
 mapfile -t LIBC_LINES < <(zig libc 2>/dev/null || true)
 CRT_DIR=""
@@ -97,7 +62,6 @@ for f in crt1.o crti.o crtn.o; do
   [[ -f "$CRT_DIR/$f" ]] && cp -f "$CRT_DIR/$f" "$OUT/$f" && echo "  $f"
 done
 
-# libgcc from gcc
 GCC_LIB=$(dirname "$(cc -print-libgcc-file-name)")
 for f in libgcc.a libgcc_eh.a; do
   [[ -f "$GCC_LIB/$f" ]] && cp -f "$GCC_LIB/$f" "$OUT/$f" && echo "  $f"
@@ -105,7 +69,6 @@ done
 
 echo "==> dynamic glibc (linker script + nonshared)"
 GLIBC_LIB=$(dirname "$(cc -print-file-name=libc.so.6)")
-# Prefer real .so from same tree as ld-linux
 for soname in libc.so.6 libm.so.6 libdl.so.2 libpthread.so.0 librt.so.1 libutil.so.1; do
   if [[ -e "$GLIBC_LIB/$soname" ]]; then
     ln -sfn "$GLIBC_LIB/$soname" "$OUT/$soname"
@@ -113,7 +76,6 @@ for soname in libc.so.6 libm.so.6 libdl.so.2 libpthread.so.0 librt.so.1 libutil.
   fi
 done
 
-# libc_nonshared + GROUP script (fixes atexit)
 NONSHARED=$(cc -print-file-name=libc_nonshared.a)
 if [[ -f "$NONSHARED" ]]; then
   cp -f "$NONSHARED" "$OUT/libc_nonshared.a"
@@ -126,19 +88,25 @@ rm -f "$OUT/libc.so"
   echo "GROUP ( libc.so.6 libc_nonshared.a AS_NEEDED ( $LDSO ) )"
 } > "$OUT/libc.so"
 echo "  wrote libc.so GROUP script"
-file "$OUT/libc.so"   # must be ASCII text / linker script
+file "$OUT/libc.so"
 
-# libgcc_s / libstdc++ for SDL bits that need them
 for soname in libgcc_s.so.1 libstdc++.so.6; do
   p=$(cc -print-file-name="$soname")
   if [[ -e "$p" ]]; then
     ln -sfn "$p" "$OUT/$soname"
-    # also plain names Roc may list
     base="${soname%%.so*}.so"
     ln -sfn "$p" "$OUT/$base" 2>/dev/null || true
     echo "  $soname -> $p"
   fi
 done
+
+# Unversioned names required by platform targets-out / Roc link
+ln -sfn libm.so.6       "$OUT/libm.so"
+ln -sfn libpthread.so.0 "$OUT/libpthread.so"
+ln -sfn libdl.so.2      "$OUT/libdl.so"
+ln -sfn librt.so.1      "$OUT/librt.so"
+ln -sfn libutil.so.1    "$OUT/libutil.so"
+echo "  unversioned libm/libpthread/libdl/librt/libutil -> *.so.*"
 
 echo "==> staged in $OUT"
 ls -la "$OUT" | head -40

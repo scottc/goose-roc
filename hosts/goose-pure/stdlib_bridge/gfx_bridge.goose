@@ -1,4 +1,6 @@
-// hosts/goose-pure/stdlib_bridge/gfx_bridge.goose
+// Thin Roc ↔ Goose gfx bridge.
+// Platform primitives only: window, frame, clear, present, solid rects,
+// and texture hooks. No application/game logic.
 import gfx;
 
 var gfx_open = false;
@@ -7,106 +9,62 @@ var gfx_h: i32 = 400;
 var in_pass = false;
 var frame_live = false;
 
-var fb: u8[>..] = [];
-var fb_w: i32 = 0;
-var fb_h: i32 = 0;
-
-// Last clear (used when begin_screen must match Roc clear!)
 var clear_r: f32 = 0.0;
 var clear_g: f32 = 0.0;
 var clear_b: f32 = 0.0;
 var clear_a: f32 = 1.0;
 
-// One screen-sized texture for FB blit (id 0 = none)
-var screen_tex: u32 = 0;
-var screen_tex_w: i32 = 0;
-var screen_tex_h: i32 = 0;
-
-extern fn c_tex_upload(id: u32, pixels: u64, nbytes: i64) -> bool = "gs_gfx_texture_upload_rgba";
-extern fn c_tex_create(w: i32, h: i32) -> u32 = "gs_gfx_create_texture";
-extern fn c_tex_release(id: u32) = "gs_gfx_release_texture";
-extern fn addr_of_u8(p: u8&) -> u64 = "gs_addr_of_u8";
-
-fn clamp_byte(x: f32) -> u8 {
-    if x <= 0.0 { return 0; }
-    if x >= 255.0 { return 255; }
-    x as u8
+// Generic solid-color quad batch for draw_rect! (any 2D app).
+struct RectVert {
+    pos: float2,
+    uv: float2,
+    rectangle: float4,
+    color: float4,
 }
 
-fn fb_resize(w_in: i32, h_in: i32) {
-    var w = w_in;
-    var h = h_in;
-    if w < 1 { w = 1; }
-    if h < 1 { h = 1; }
-    fb_w = w;
-    fb_h = h;
-    fb.resize((w * h * 4) as i64, 0);
-    // Drop stale GPU texture; recreated on present
-    if screen_tex != 0 {
-        c_tex_release(screen_tex);
-        screen_tex = 0;
-        screen_tex_w = 0;
-        screen_tex_h = 0;
+var rect_verts: RectVert[>..] = [];
+let RECT_MAX: i64 = 65536;
+
+var rect_pipeline: gfx::Pipeline = gfx::Pipeline { id: 0 };
+var rect_buffer: gfx::Buffer = gfx::Buffer { id: 0 };
+var white_tex: gfx::Texture = gfx::Texture { id: 0 };
+var white_sampler: gfx::Sampler = gfx::Sampler { id: 0 };
+var gpu_ready = false;
+
+// Solid-color 2D pipeline (not app-specific; samples a 1×1 white texel).
+let rect_vs = """
+    layout(location = 0) in vec2 a_pos;
+    layout(location = 1) in vec2 a_uv;
+    layout(location = 2) in vec4 a_rectangle;
+    layout(location = 3) in vec4 a_color;
+    layout(set = 1, binding = 0) uniform Canvas { vec4 screen; };
+    layout(location = 0) out vec2 uv;
+    layout(location = 1) flat out vec4 rectangle;
+    layout(location = 2) out vec4 color;
+    void main() {
+        uv = a_uv;
+        rectangle = a_rectangle;
+        color = a_color;
+        gl_Position = vec4(
+            a_pos.x / screen.x * 2.0 - 1.0,
+            1.0 - a_pos.y / screen.y * 2.0,
+            0.0, 1.0);
     }
-}
+""";
 
-fn fb_clear(r: f32, g: f32, b: f32, a: f32) {
-    clear_r = r;
-    clear_g = g;
-    clear_b = b;
-    clear_a = a;
-    let R = clamp_byte(r * 255.0);
-    let G = clamp_byte(g * 255.0);
-    let B = clamp_byte(b * 255.0);
-    let A = clamp_byte(a * 255.0);
-    var i: i64 = 0;
-    let n = fb.len;
-    while i + 3 < n {
-        fb[i] = R;
-        fb[i + 1] = G;
-        fb[i + 2] = B;
-        fb[i + 3] = A;
-        i += 4;
+let rect_fs = """
+    layout(location = 0) in vec2 uv;
+    layout(location = 1) flat in vec4 rectangle;
+    layout(location = 2) in vec4 color;
+    layout(set = 2, binding = 0) uniform sampler2D atlas;
+    layout(location = 0) out vec4 result;
+    void main() {
+        vec2 texel = rectangle.xy
+            + clamp(floor(uv * rectangle.zw), vec2(0.0), rectangle.zw - 1.0)
+            + 0.5;
+        result = texture(atlas, texel / vec2(1.0, 1.0)) * color;
     }
-}
-
-fn fb_fill_rect(x: f32, y: f32, rw: f32, rh: f32, r: f32, g: f32, b: f32, a: f32) {
-    if fb_w <= 0 || fb_h <= 0 { return; }
-    var x0 = x as i64;
-    var y0 = y as i64;
-    var x1 = (x + rw) as i64;
-    var y1 = (y + rh) as i64;
-    if x0 < 0 { x0 = 0; }
-    if y0 < 0 { y0 = 0; }
-    if x1 > fb_w { x1 = fb_w; }
-    if y1 > fb_h { y1 = fb_h; }
-    if x1 <= x0 || y1 <= y0 { return; }
-    let R = clamp_byte(r * 255.0);
-    let G = clamp_byte(g * 255.0);
-    let B = clamp_byte(b * 255.0);
-    let A = clamp_byte(a * 255.0);
-    var py = y0;
-    while py < y1 {
-        var px = x0;
-        while px < x1 {
-            let at = (py * fb_w + px) * 4;
-            fb[at] = R;
-            fb[at + 1] = G;
-            fb[at + 2] = B;
-            fb[at + 3] = A;
-            px += 1;
-        }
-        py += 1;
-    }
-}
-
-fn ensure_frame() -> bool {
-    if !gfx_open { return false; }
-    if frame_live { return true; }
-    if !gfx::frame() { return false; }
-    frame_live = true;
-    true
-}
+""";
 
 fn end_pass_if_needed() {
     if in_pass {
@@ -115,31 +73,65 @@ fn end_pass_if_needed() {
     }
 }
 
-fn ensure_screen_tex() -> bool {
-    if screen_tex != 0 && screen_tex_w == fb_w && screen_tex_h == fb_h {
-        return true;
-    }
-    if screen_tex != 0 {
-        c_tex_release(screen_tex);
-        screen_tex = 0;
-    }
-    let id = c_tex_create(fb_w, fb_h);
-    if id == 0 { return false; }
-    screen_tex = id;
-    screen_tex_w = fb_w;
-    screen_tex_h = fb_h;
+fn ensure_gpu() -> bool {
+    if gpu_ready { return true; }
+
+    rect_pipeline = gfx::pipeline(
+        embed_shader("vert", rect_vs),
+        embed_shader("frag", rect_fs),
+        gfx::PipelineDesc { blend: gfx::BLEND_ALPHA },
+    );
+    if rect_pipeline.id == 0 { return false; }
+
+    white_tex = gfx::texture2d(1, 1);
+    if white_tex.id == 0 { return false; }
+    var white_px: u8[4] = [255, 255, 255, 255];
+    if !gfx::update_texture(white_tex, white_px) { return false; }
+
+    white_sampler = gfx::sampler(gfx::NEAREST, gfx::CLAMP);
+    if white_sampler.id == 0 { return false; }
+
+    gpu_ready = true;
     true
 }
 
-fn upload_fb() -> bool {
-    if fb.len == 0 { return false; }
-    if !ensure_screen_tex() { return false; }
-    // Contiguous growable buffer: address of first byte
-    let p = addr_of_u8(fb[0]);
-    c_tex_upload(screen_tex, p, fb.len)
+fn push_rect(x: f32, y: f32, w: f32, h: f32, r: f32, g: f32, b: f32, a: f32) {
+    if rect_verts.len + 6 > RECT_MAX { return; }
+    let x0 = x;
+    let y0 = y;
+    let x1 = x + w;
+    let y1 = y + h;
+    let col = float4 { r, g, b, a };
+    let rect = float4 { 0.0, 0.0, 1.0, 1.0 };
+    let uv00 = float2 { 0.0, 0.0 };
+    let uv10 = float2 { 1.0, 0.0 };
+    let uv11 = float2 { 1.0, 1.0 };
+    let uv01 = float2 { 0.0, 1.0 };
+    rect_verts.push(RectVert { float2 { x0, y0 }, uv00, rect, col });
+    rect_verts.push(RectVert { float2 { x1, y0 }, uv10, rect, col });
+    rect_verts.push(RectVert { float2 { x0, y1 }, uv01, rect, col });
+    rect_verts.push(RectVert { float2 { x1, y0 }, uv10, rect, col });
+    rect_verts.push(RectVert { float2 { x1, y1 }, uv11, rect, col });
+    rect_verts.push(RectVert { float2 { x0, y1 }, uv01, rect, col });
 }
 
-// ---- packers (same as before; keep yours if identical) ----
+fn upload_rect_buffer() -> bool {
+    let n = rect_verts.len;
+    if n < 6 { return true; }
+    let bytes = bytes_of(rect_verts);
+    var cap = bytes.len * 2;
+    if cap < 4096 { cap = 4096; }
+    if rect_buffer.id == 0 || gfx::buffer_size(rect_buffer) < bytes.len {
+        if rect_buffer.id != 0 { gfx::release(rect_buffer); }
+        rect_buffer = gfx::buffer(gfx::BUFFER_VERTEX, cap, bytes);
+        if rect_buffer.id == 0 { return false; }
+    } else {
+        if !gfx::update_buffer(rect_buffer, bytes) { return false; }
+    }
+    true
+}
+
+// ---- result packers ----
 
 fn unit_ok() -> HostGfxShutdownResult {
     HostGfxShutdownResult {
@@ -218,8 +210,8 @@ fn window_size_err(msg: const u8[:]) -> HostGfxWindowSizeResult {
 }
 
 fn mouse_pos_ok(x: f32, y: f32) -> HostGfxMousePosResult {
-    let xb = f32_bits(x) as u64;
-    let yb = f32_bits(y) as u64;
+    let xb = f32_bits(x);
+    let yb = f32_bits(y);
     HostGfxMousePosResult {
         p0: (xb & 0xffffffff) | (yb << 32), p1: 0, p2: 0, tag: 1,
         _pad0: 0, _pad1: 0, _pad2: 0, _pad3: 0, _pad4: 0, _pad5: 0, _pad6: 0,
@@ -235,8 +227,8 @@ fn mouse_pos_err(msg: const u8[:]) -> HostGfxMousePosResult {
 }
 
 fn mouse_delta_ok(dx: f32, dy: f32) -> HostGfxMouseDeltaResult {
-    let xb = f32_bits(dx) as u64;
-    let yb = f32_bits(dy) as u64;
+    let xb = f32_bits(dx);
+    let yb = f32_bits(dy);
     HostGfxMouseDeltaResult {
         p0: (xb & 0xffffffff) | (yb << 32), p1: 0, p2: 0, tag: 1,
         _pad0: 0, _pad1: 0, _pad2: 0, _pad3: 0, _pad4: 0, _pad5: 0, _pad6: 0,
@@ -266,7 +258,7 @@ fn delta_time_err(msg: const u8[:]) -> HostGfxDeltaTimeResult {
     }
 }
 
-// ---- impls ----
+// ---- hosted effects ----
 
 fn impl_roc_gfx_init(title: RocStr, w: i32, h: i32) -> HostGfxInitResult {
     if gfx_open { return init_err("gfx already open"); }
@@ -279,8 +271,14 @@ fn impl_roc_gfx_init(title: RocStr, w: i32, h: i32) -> HostGfxInitResult {
     gfx_h = h;
     in_pass = false;
     frame_live = false;
-    screen_tex = 0;
-    fb_resize(w, h);
+    rect_verts.resize(0);
+    gpu_ready = false;
+    // Texture/pipeline setup must be outside any render pass.
+    if !ensure_gpu() {
+        gfx::close();
+        gfx_open = false;
+        return init_err("gfx gpu setup failed");
+    }
     init_ok(1)
 }
 
@@ -288,14 +286,27 @@ fn impl_roc_gfx_shutdown(win: u64) -> HostGfxShutdownResult {
     let _ = win;
     if !gfx_open { return unit_ok(); }
     end_pass_if_needed();
-    if screen_tex != 0 {
-        c_tex_release(screen_tex);
-        screen_tex = 0;
+    if rect_buffer.id != 0 {
+        gfx::release(rect_buffer);
+        rect_buffer = gfx::Buffer { id: 0 };
     }
+    if white_tex.id != 0 {
+        gfx::release(white_tex);
+        white_tex = gfx::Texture { id: 0 };
+    }
+    if white_sampler.id != 0 {
+        gfx::release(white_sampler);
+        white_sampler = gfx::Sampler { id: 0 };
+    }
+    if rect_pipeline.id != 0 {
+        gfx::release(rect_pipeline);
+        rect_pipeline = gfx::Pipeline { id: 0 };
+    }
+    gpu_ready = false;
     gfx::close();
     gfx_open = false;
     frame_live = false;
-    fb.resize(0, 0);
+    rect_verts.resize(0);
     unit_ok()
 }
 
@@ -322,7 +333,11 @@ fn impl_roc_gfx_clear(win: u64, r: f32, g: f32, b: f32, a: f32) -> HostGfxShutdo
         if !gfx::frame() { return unit_err("gfx::frame failed"); }
         frame_live = true;
     }
-    fb_clear(r, g, b, a);
+    clear_r = r;
+    clear_g = g;
+    clear_b = b;
+    clear_a = a;
+    rect_verts.resize(0);
     unit_ok()
 }
 
@@ -336,7 +351,7 @@ fn impl_roc_gfx_draw_rect(
         if !gfx::frame() { return unit_err("gfx::frame failed"); }
         frame_live = true;
     }
-    fb_fill_rect(x, y, w, h, r, g, b, a);
+    push_rect(x, y, w, h, r, g, b, a);
     unit_ok()
 }
 
@@ -350,16 +365,42 @@ fn impl_roc_gfx_present(win: u64) -> HostGfxShutdownResult {
 
     end_pass_if_needed();
 
-    // Safe path only: GPU clear to last Roc clear color.
-    // Do NOT call upload_fb() until c_tex_* polyfills are fixed (that path SEGV'd).
+    // Copies / resource create must complete before begin_screen.
+    if !ensure_gpu() {
+        frame_live = false;
+        rect_verts.resize(0);
+        return unit_err("gfx gpu setup failed");
+    }
+
+    let n = rect_verts.len;
+    if n >= 6 {
+        if !upload_rect_buffer() {
+            frame_live = false;
+            rect_verts.resize(0);
+            return unit_err("rect buffer upload failed");
+        }
+    }
+
     if !gfx::begin_screen(float4 { clear_r, clear_g, clear_b, clear_a }) {
         frame_live = false;
+        rect_verts.resize(0);
         return unit_err("begin_screen failed");
     }
     in_pass = true;
+
+    if n >= 6 {
+        gfx::viewport(0.0, 0.0, gfx_w, gfx_h);
+        gfx::bind(rect_pipeline);
+        gfx::bind_texture(gfx::FRAGMENT, 0, white_tex, white_sampler);
+        gfx::bind_vertex_buffer(rect_buffer);
+        gfx::uniforms(gfx::VERTEX, 0, float4 { gfx_w, gfx_h, 0.0, 0.0 });
+        gfx::draw(n);
+    }
+
     gfx::end_pass();
     in_pass = false;
     frame_live = false;
+    rect_verts.resize(0);
     unit_ok()
 }
 
@@ -429,26 +470,24 @@ fn impl_roc_gfx_delta_time(win: u64) -> HostGfxDeltaTimeResult {
     delta_time_ok(1.0 / 60.0)
 }
 
+// Texture / textured-quad: keep surface API; implement with real gfx::texture*
+// when you want atlas uploads from Roc (still app-owned pixel data).
 fn impl_roc_gfx_texture_create(w: i32, h: i32) -> HostGfxInitResult {
+    let _ = w;
+    let _ = h;
     if !gfx_open { return init_err("gfx not open"); }
-    let id = c_tex_create(w, h);
-    if id == 0 { return init_err("texture create failed"); }
-    init_ok(id as u64)
+    init_err("texture_create not implemented")
 }
 
 fn impl_roc_gfx_texture_destroy(tex: u64) -> HostGfxShutdownResult {
-    if tex != 0 { c_tex_release(tex as u32); }
+    let _ = tex;
     unit_ok()
 }
 
 fn impl_roc_gfx_texture_upload_rgba(tex: u64, rgba: RocList) -> HostGfxShutdownResult {
-    if tex == 0 { return unit_err("bad texture"); }
-    let n = rgba.length as i64;
-    if n <= 0 || rgba.bytes == 0 { return unit_err("empty rgba"); }
-    if !c_tex_upload(tex as u32, rgba.bytes, n) {
-        return unit_err("upload failed");
-    }
-    unit_ok()
+    let _ = tex;
+    let _ = rgba;
+    unit_err("texture_upload not implemented")
 }
 
 fn impl_roc_gfx_draw_textured_quad(
