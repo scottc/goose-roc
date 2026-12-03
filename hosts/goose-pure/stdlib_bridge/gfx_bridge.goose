@@ -434,7 +434,8 @@ fn impl_roc_gfx_key_pressed(win: u64, name: RocStr) -> HostGfxFrameResult {
 fn impl_roc_gfx_mouse_delta(win: u64) -> HostGfxMouseDeltaResult {
     let _ = win;
     if !gfx_open { return mouse_delta_err("gfx not open"); }
-    mouse_delta_ok(0.0, 0.0)
+    let d = gfx::mouse_delta();
+    mouse_delta_ok(d.x as f32, d.y as f32)
 }
 
 fn impl_roc_gfx_mouse_pos(win: u64) -> HostGfxMousePosResult {
@@ -452,8 +453,9 @@ fn impl_roc_gfx_mouse_down(win: u64, button: i32) -> HostGfxFrameResult {
 
 fn impl_roc_gfx_set_mouse_relative(win: u64, on: bool) -> HostGfxShutdownResult {
     let _ = win;
-    let _ = on;
     if !gfx_open { return unit_err("gfx not open"); }
+    // ignore failure; keyboard still works
+    let _ = gfx::set_mouse_relative(on);
     unit_ok()
 }
 

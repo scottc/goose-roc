@@ -79,6 +79,10 @@ main! = |_args| {
         Gfx.init!("mini doom", 640, 400)
             .map_err(|GfxErr(e)| GfxErr(e))?
 
+    _ =
+        Gfx.set_mouse_relative!(win, True)
+            .map_err(|GfxErr(e)| GfxErr(e))?
+
     run_loop!(win, wad, map, game0, 0.0.F32)?
 
     Gfx.shutdown!(win)
@@ -157,18 +161,26 @@ key_turn! = |win, game| {
     turn = 2.2.F32 * step_dt
     yaw2 =
         if left {
-            game.player.yaw + turn
-        } else if right {
             game.player.yaw - turn
+        } else if right {
+            game.player.yaw + turn
         } else {
             game.player.yaw
         }
+
+    # mouse turn
+    md =
+        Gfx.mouse_delta!(win)
+            .map_err(|GfxErr(e)| GfxErr(e))?
+    # mini_doom: yaw -= delta.x * 0.003
+    yaw3 = yaw2 - md.dx * 0.003.F32
+
     Ok({
         player: {
             x: game.player.x,
             y: game.player.y,
             z: game.player.z,
-            yaw: yaw2,
+            yaw: yaw3,
             health: game.player.health,
         },
         actors: game.actors,
@@ -220,9 +232,9 @@ key_move! = |win, wad, map, game| {
     # right = (sin yaw, -cos yaw); +speed = D
     side =
         if d {
-            speed
-        } else if a {
             -speed
+        } else if a {
+            speed
         } else {
             zero
         }
