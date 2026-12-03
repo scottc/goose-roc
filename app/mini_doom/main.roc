@@ -15,6 +15,10 @@ import Render
 default_wad : Str
 default_wad = "data/freedoom1-e1m1.wad"
 
+# mini_doom STEP
+step_dt : F32
+step_dt = 1.0.F32 / 60.0.F32
+
 main! : List(Str) => Try(
     {},
     [Exit(I32), StdoutErr(Str), OsErr(Str), BumpErr(Str), WadErr(Str), GfxErr(Str), PoolErr(Str)],
@@ -58,9 +62,6 @@ main! = |_args| {
     Stdout.line!("map...")
         .map_err(|StdoutErr(e)| StdoutErr(e))?
 
-    Stdout.line!("things...")
-        .map_err(|StdoutErr(e)| StdoutErr(e))?
-
     things_lump =
         Wad.lump_info!(wad, loaded, "THINGS")
             .map_err(|WadErr(e)| WadErr(e))?
@@ -69,12 +70,8 @@ main! = |_args| {
         Game.load_from_things!(wad, things_lump)
             .map_err(|WadErr(e)| WadErr(e))?
 
-    Stdout.line!("game...")
-        .map_err(|StdoutErr(e)| StdoutErr(e))?
-
-    n_actors = List.len(game0.actors)
     Stdout.line!(
-        "mini doom: actors=${n_actors.to_str()} at (${game0.player.x.to_str()}, ${game0.player.y.to_str()})",
+        "mini doom: actors=${List.len(game0.actors).to_str()} at (${game0.player.x.to_str()}, ${game0.player.y.to_str()})",
     )
         .map_err(|StdoutErr(e)| StdoutErr(e))?
 
@@ -82,7 +79,7 @@ main! = |_args| {
         Gfx.init!("mini doom", 640, 400)
             .map_err(|GfxErr(e)| GfxErr(e))?
 
-    run_loop!(win, wad, map, game0)?
+    run_loop!(win, wad, map, game0, 0.0.F32)?
 
     Gfx.shutdown!(win)
         .map_err(|GfxErr(e)| GfxErr(e))?
@@ -97,24 +94,43 @@ run_loop! :
     U64,
     SlicePool.Slice,
     Map.State,
-    Game.Model
+    Game.Model,
+    F32
     => Try({}, [GfxErr(Str), WadErr(Str), OsErr(Str)])
-run_loop! = |win, wad, map, game| {
+run_loop! = |win, wad, map, game, acc0| {
     alive =
         Gfx.frame!(win)
             .map_err(|GfxErr(e)| GfxErr(e))?
     if !alive {
         Ok({})
     } else {
-        Render.frame!(win, wad, map, game)?
+        # Fixed 1/60 physics step (avoids F64/F32 delta_time friction).
+        # When Gfx.delta_time! is F32, replace step_dt with clamped real dt.
+        game2 = step_fixed!(win, wad, map, game, acc0 + step_dt)?
+
+        Render.frame!(win, wad, map, game2.model)?
         Gfx.present!(win)
             .map_err(|GfxErr(e)| GfxErr(e))?
 
-        game2 = step_input!(win, wad, map, game)?
-        _ =
-            Os.sleep_ms!(1)
-                .map_err(|OsErr(e)| OsErr(e))?
-        run_loop!(win, wad, map, game2)
+        run_loop!(win, wad, map, game2.model, game2.acc)
+    }
+}
+
+StepState : { model : Game.Model, acc : F32 }
+
+step_fixed! :
+    U64,
+    SlicePool.Slice,
+    Map.State,
+    Game.Model,
+    F32
+    => Try(StepState, [GfxErr(Str), WadErr(Str)])
+step_fixed! = |win, wad, map, game, acc| {
+    if acc < step_dt {
+        Ok({ model: game, acc: acc })
+    } else {
+        g1 = step_input!(win, wad, map, game)?
+        step_fixed!(win, wad, map, g1, acc - step_dt)
     }
 }
 
@@ -137,30 +153,27 @@ key_turn! = |win, game| {
     right =
         Gfx.key_down!(win, "Right")
             .map_err(|GfxErr(e)| GfxErr(e))?
-    turn_speed : F32
-    turn_speed = 0.06.F32
+    # mini_doom ~2.2 rad/s
+    turn = 2.2.F32 * step_dt
     yaw2 =
         if left {
-            game.player.yaw + turn_speed
+            game.player.yaw + turn
         } else if right {
-            game.player.yaw - turn_speed
+            game.player.yaw - turn
         } else {
             game.player.yaw
         }
-    player2 = {
-        x: game.player.x,
-        y: game.player.y,
-        z: game.player.z,
-        yaw: yaw2,
-        health: game.player.health,
-    }
-    Ok(
-        {
-            player: player2,
-            actors: game.actors,
-            have_start: game.have_start,
+    Ok({
+        player: {
+            x: game.player.x,
+            y: game.player.y,
+            z: game.player.z,
+            yaw: yaw2,
+            health: game.player.health,
         },
-    )
+        actors: game.actors,
+        have_start: game.have_start,
+    })
 }
 
 key_move! :
@@ -170,28 +183,63 @@ key_move! :
     Game.Model
     => Try(Game.Model, [GfxErr(Str), WadErr(Str)])
 key_move! = |win, wad, map, game| {
-    forward =
+    w =
         Gfx.key_down!(win, "W")
             .map_err(|GfxErr(e)| GfxErr(e))?
-    back =
+    s =
         Gfx.key_down!(win, "S")
             .map_err(|GfxErr(e)| GfxErr(e))?
-    speed : F32
-    speed = 8.0.F32
-    zero : F32
+    a =
+        Gfx.key_down!(win, "A")
+            .map_err(|GfxErr(e)| GfxErr(e))?
+    d =
+        Gfx.key_down!(win, "D")
+            .map_err(|GfxErr(e)| GfxErr(e))?
+    shift =
+        Gfx.key_down!(win, "Left Shift")
+            .map_err(|GfxErr(e)| GfxErr(e))?
+
+    # mini_doom: walk 170, run 260 map units/s
+    speed =
+        if shift {
+            260.0.F32 * step_dt
+        } else {
+            170.0.F32 * step_dt
+        }
     zero = 0.0.F32
-    dist =
-        if forward {
+
+    # forward = (cos yaw, sin yaw); +speed = W
+    fwd =
+        if w {
             speed
-        } else if back {
+        } else if s {
             -speed
         } else {
             zero
         }
-    if dist == zero {
-        Ok(game)
+    # right = (sin yaw, -cos yaw); +speed = D
+    side =
+        if d {
+            speed
+        } else if a {
+            -speed
+        } else {
+            zero
+        }
+
+    g1 : Game.Model
+    g1 =
+        if fwd == zero {
+            game
+        } else {
+            Game.try_forward!(wad, map, game, fwd)
+                .map_err(|WadErr(e)| WadErr(e))?
+        }
+
+    if side == zero {
+        Ok(g1)
     } else {
-        Game.try_forward!(wad, game, map, dist)
+        Game.try_strafe!(wad, map, g1, side)
             .map_err(|WadErr(e)| WadErr(e))
     }
 }

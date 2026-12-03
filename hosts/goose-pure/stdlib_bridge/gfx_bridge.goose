@@ -467,7 +467,7 @@ fn impl_roc_gfx_set_cursor_visible(win: u64, on: bool) -> HostGfxShutdownResult 
 fn impl_roc_gfx_delta_time(win: u64) -> HostGfxDeltaTimeResult {
     let _ = win;
     if !gfx_open { return delta_time_err("gfx not open"); }
-    delta_time_ok(1.0 / 60.0)
+    delta_time_ok(gfx::delta_time() as f64)
 }
 
 // Texture / textured-quad: keep surface API; implement with real gfx::texture*

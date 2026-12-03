@@ -11,6 +11,13 @@ Render := {}.
     scr_h : F32
     scr_h = 400.0
 
+    # ray count (each column drawn 2px wide)
+    rays : U64
+    rays = 320
+
+    fov : F32
+    fov = 1.0471975.F32 # ~60°
+
     frame! :
         U64,
         SlicePool.Slice,
@@ -18,10 +25,21 @@ Render := {}.
         Game.Model
         => Try({}, [GfxErr(Str), WadErr(Str)])
     frame! = |win, wad, map, game| {
-        Gfx.clear!(win, 0.35, 0.45, 0.55, 1.0)
+        Gfx.clear!(win, 0.35.F32, 0.45.F32, 0.55.F32, 1.0.F32)
             .map_err(|GfxErr(e)| GfxErr(e))?
 
-        Gfx.draw_rect!(win, 0, scr_h / 2.0, scr_w, scr_h / 2.0, 0.25, 0.22, 0.2, 1.0)
+        # floor band
+        Gfx.draw_rect!(
+            win,
+            0.0.F32,
+            scr_h * 0.5.F32,
+            scr_w,
+            scr_h * 0.5.F32,
+            0.22.F32,
+            0.20.F32,
+            0.18.F32,
+            1.0.F32,
+        )
             .map_err(|GfxErr(e)| GfxErr(e))?
 
         draw_columns!(win, wad, map, game, 0)?
@@ -36,35 +54,94 @@ Render := {}.
         U64
         => Try({}, [GfxErr(Str), WadErr(Str)])
     draw_columns! = |win, wad, map, game, col| {
-        if col >= 640 {
+        if col >= rays {
             Ok({})
         } else {
-            fov = 1.2.F32
-            cam_x = (2.0.F32 * (col.to_f32() / scr_w)) - 1.0.F32
-            ray_ang = game.player.yaw + cam_x * (fov / 2.0.F32)
+            # cam_x in [-1, 1]
+            cam_x = (2.0.F32 * col.to_f32() / rays.to_f32()) - 1.0.F32
+            ray_ang = game.player.yaw + cam_x * (fov * 0.5.F32)
             hit = cast_ray!(wad, map, game, ray_ang)?
             match hit {
                 None => draw_columns!(win, wad, map, game, col + 1)
                 Some({ dist, shade }) => {
-                    if dist < 1.0.F32 {
-                        draw_columns!(win, wad, map, game, col + 1)
+                    # fisheye correction
+                    rel = ray_ang - game.player.yaw
+                    perp = dist * Game.cos_approx(rel)
+                    min_d = 1.0.F32
+                    d =
+                        if perp < min_d {
+                            min_d
+                        } else {
+                            perp
+                        }
+                    wall_h = (scr_h * 0.9.F32 * 160.0.F32) / d
+                    top = (scr_h - wall_h) * 0.5.F32
+                    g = shade
+                    x = col.to_f32() * 2.0.F32
+                    Gfx.draw_rect!(
+                        win,
+                        x,
+                        top,
+                        2.0.F32,
+                        wall_h,
+                        g,
+                        g * 0.92.F32,
+                        g * 0.85.F32,
+                        1.0.F32,
+                    )
+                        .map_err(|GfxErr(e)| GfxErr(e))?
+                    draw_columns!(win, wad, map, game, col + 1)
+                }
+            }
+        }
+    }
+
+    draw_actors! :
+        U64,
+        Game.Model,
+        U64
+        => Try({}, [GfxErr(Str)])
+    draw_actors! = |win, game, i| {
+        if i >= List.len(game.actors) {
+            Ok({})
+        } else {
+            match List.get(game.actors, i) {
+                Err(_) => Ok({})
+                Ok(a) => {
+                    if !a.alive {
+                        draw_actors!(win, game, i + 1)
                     } else {
-                        wall_h = (scr_h * 240.0.F32) / dist
-                        top = (scr_h - wall_h) / 2.0.F32
-                        g = shade
-                        Gfx.draw_rect!(
-                            win,
-                            col.to_f32(),
-                            top,
-                            1.0.F32,
-                            wall_h,
-                            g,
-                            g * 0.9.F32,
-                            g * 0.8.F32,
-                            1.0.F32,
-                        )
-                            .map_err(|GfxErr(e)| GfxErr(e))?
-                        draw_columns!(win, wad, map, game, col + 1)
+                        # camera space
+                        dx = a.x - game.player.x
+                        dy = a.y - game.player.y
+                        # rotate by -yaw
+                        ca = Game.cos_approx(0.0.F32 - game.player.yaw)
+                        sa = Game.sin_approx(0.0.F32 - game.player.yaw)
+                        fwd = dx * ca - dy * sa
+                        side = dx * sa + dy * ca
+                        if fwd <= 1.0.F32 {
+                            draw_actors!(win, game, i + 1)
+                        } else {
+                            # 60° FOV → focal ~ 1/tan(fov/2)
+                            focal = scr_w * 0.5.F32 / 0.57735027.F32
+                            sx = scr_w * 0.5.F32 + (side / fwd) * focal
+                            spr_h = (scr_h * 80.0.F32) / fwd
+                            spr_w = spr_h * 0.5.F32
+                            top = (scr_h - spr_h) * 0.5.F32
+                            Gfx.draw_rect!(
+                                win,
+                                sx - spr_w * 0.5.F32,
+                                top,
+                                spr_w,
+                                spr_h,
+                                0.85.F32,
+                                0.35.F32,
+                                0.25.F32,
+                                1.0.F32,
+                            )
+                                .map_err(|GfxErr(e)| GfxErr(e))?
+                            draw_actors!(win, game, i + 1)
+                        }
                     }
                 }
             }
@@ -99,8 +176,15 @@ Render := {}.
     cast_ray_go! :
         SlicePool.Slice,
         Map.State,
-        F32, F32, F32, F32, F32,
-        U64, U64, F32, F32
+        F32,
+        F32,
+        F32,
+        F32,
+        F32,
+        U64,
+        U64,
+        F32,
+        F32
         => Try([Some({ dist: F32, shade: F32 }), None], [WadErr(Str)])
     cast_ray_go! = |wad, map, px, py, dx, dy, max_d, i, n, best_d, best_shade| {
         if i >= n {
@@ -121,7 +205,11 @@ Render := {}.
                         if dist < best_d {
                             if dist > 0.5.F32 {
                                 shade = 1.0.F32 - (dist / max_d)
-                                cast_ray_go!(wad, map, px, py, dx, dy, max_d, i + 1, n, dist, shade)
+                                if shade < 0.15.F32 {
+                                    cast_ray_go!(wad, map, px, py, dx, dy, max_d, i + 1, n, dist, 0.15.F32)
+                                } else {
+                                    cast_ray_go!(wad, map, px, py, dx, dy, max_d, i + 1, n, dist, shade)
+                                }
                             } else {
                                 cast_ray_go!(wad, map, px, py, dx, dy, max_d, i + 1, n, best_d, best_shade)
                             }
