@@ -1,8 +1,29 @@
 import Host
 
+## Thin wrappers over Host gfx. No game logic.
+##
+## Builtin pipelines (gfx_pipeline_builtin!):
+##   1 = color2d  — RectVert: pos2, uv2, rect4, color4  (stride 48)
+##   2 = texture2d — pos2, uv2, color4                 (stride 32)
+##   3 = texture3d — pos3, uv2, rect4, light           (stride 40)
+##
+## Pass order:
+##   buffer/texture updates outside pass
+##   begin_pass → viewport → bind_* → uniforms → draw → end_pass
+##   present! may end a pending convenience rect batch
+
 Gfx := {}.
 {
     GfxEvent : Host.GfxEvent
+
+    pipeline_color_2d : U64
+    pipeline_color_2d = 1
+
+    pipeline_texture_2d : U64
+    pipeline_texture_2d = 2
+
+    pipeline_texture_3d : U64
+    pipeline_texture_3d = 3
 
     init! : Str, I32, I32 => Try(U64, [GfxErr(Str)])
     init! = |title, w, h| Host.gfx_init!(title, w, h)
@@ -70,4 +91,43 @@ Gfx := {}.
         => Try({}, [GfxErr(Str)])
     draw_textured_quad! = |win, x, y, w, h, tex, u0, v0, u1, v1|
         Host.gfx_draw_textured_quad!(win, x, y, w, h, tex, u0, v0, u1, v1)
+
+    sampler_nearest_clamp! : {} => Try(U64, [GfxErr(Str)])
+    sampler_nearest_clamp! = |{}| Host.gfx_sampler_nearest_clamp!({})
+
+    buffer_create! : U64 => Try(U64, [GfxErr(Str)])
+    buffer_create! = |cap| Host.gfx_buffer_create!(cap)
+
+    buffer_destroy! : U64 => Try({}, [GfxErr(Str)])
+    buffer_destroy! = |buf| Host.gfx_buffer_destroy!(buf)
+
+    buffer_update! : U64, List(U8) => Try({}, [GfxErr(Str)])
+    buffer_update! = |buf, bytes| Host.gfx_buffer_update!(buf, bytes)
+
+    pipeline_builtin! : U64 => Try(U64, [GfxErr(Str)])
+    pipeline_builtin! = |id| Host.gfx_pipeline_builtin!(id)
+
+    begin_pass! : U64, F32, F32, F32, F32 => Try({}, [GfxErr(Str)])
+    begin_pass! = |win, r, g, b, a| Host.gfx_begin_pass!(win, r, g, b, a)
+
+    end_pass! : U64 => Try({}, [GfxErr(Str)])
+    end_pass! = |win| Host.gfx_end_pass!(win)
+
+    viewport! : U64, F32, F32, F32, F32 => Try({}, [GfxErr(Str)])
+    viewport! = |win, x, y, w, h| Host.gfx_viewport!(win, x, y, w, h)
+
+    bind_pipeline! : U64, U64 => Try({}, [GfxErr(Str)])
+    bind_pipeline! = |win, pipe| Host.gfx_bind_pipeline!(win, pipe)
+
+    bind_texture! : U64, U64, U64, U64 => Try({}, [GfxErr(Str)])
+    bind_texture! = |win, slot, tex, samp| Host.gfx_bind_texture!(win, slot, tex, samp)
+
+    bind_vertex_buffer! : U64, U64 => Try({}, [GfxErr(Str)])
+    bind_vertex_buffer! = |win, buf| Host.gfx_bind_vertex_buffer!(win, buf)
+
+    uniforms! : U64, U64, List(U8) => Try({}, [GfxErr(Str)])
+    uniforms! = |win, slot, bytes| Host.gfx_uniforms!(win, slot, bytes)
+
+    draw! : U64, U64 => Try({}, [GfxErr(Str)])
+    draw! = |win, n| Host.gfx_draw!(win, n)
 }

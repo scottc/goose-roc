@@ -90,6 +90,21 @@ platform "goose"
         "roc_gfx_texture_upload_rgba": Host.gfx_texture_upload_rgba!,
         "roc_gfx_draw_textured_quad": Host.gfx_draw_textured_quad!,
 
+        # ---- gfx (granular GPU) ----
+        "roc_gfx_sampler_nearest_clamp": Host.gfx_sampler_nearest_clamp!,
+        "roc_gfx_buffer_create": Host.gfx_buffer_create!,
+        "roc_gfx_buffer_destroy": Host.gfx_buffer_destroy!,
+        "roc_gfx_buffer_update": Host.gfx_buffer_update!,
+        "roc_gfx_pipeline_builtin": Host.gfx_pipeline_builtin!,
+        "roc_gfx_begin_pass": Host.gfx_begin_pass!,
+        "roc_gfx_end_pass": Host.gfx_end_pass!,
+        "roc_gfx_viewport": Host.gfx_viewport!,
+        "roc_gfx_bind_pipeline": Host.gfx_bind_pipeline!,
+        "roc_gfx_bind_texture": Host.gfx_bind_texture!,
+        "roc_gfx_bind_vertex_buffer": Host.gfx_bind_vertex_buffer!,
+        "roc_gfx_uniforms": Host.gfx_uniforms!,
+        "roc_gfx_draw": Host.gfx_draw!,
+
         # ---- audio ----
         "roc_audio_init": Host.audio_init!,
         "roc_audio_shutdown": Host.audio_shutdown!,

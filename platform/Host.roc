@@ -81,18 +81,18 @@ Host :: [].{
     os_env_set! : Str, Str => Try({}, [OsErr(Str)])
     os_env_list! : {} => Try(List({ key: Str, value: Str }), [OsErr(Str)])
 
-    # Gfx — Goose gfx singleton (win token: 0 closed, 1 open)
+    # Gfx — window / frame (win: 0 closed, 1 open)
     gfx_init! : Str, I32, I32 => Try(U64, [GfxErr(Str)])
     gfx_shutdown! : U64 => Try({}, [GfxErr(Str)])
-    gfx_frame! : U64 => Try(Bool, [GfxErr(Str)])           # gfx::frame() — advances input + presents
-    gfx_poll! : U64 => Try(GfxEvent, [GfxErr(Str)])        # best-effort synthetic event
-    gfx_clear! : U64, F32, F32, F32, F32 => Try({}, [GfxErr(Str)])  # begin_screen clear color
-    gfx_present! : U64 => Try({}, [GfxErr(Str)])           # end_pass + no-op if frame! used
+    gfx_frame! : U64 => Try(Bool, [GfxErr(Str)])
+    gfx_poll! : U64 => Try(GfxEvent, [GfxErr(Str)])
+    gfx_clear! : U64, F32, F32, F32, F32 => Try({}, [GfxErr(Str)])
+    gfx_present! : U64 => Try({}, [GfxErr(Str)])
     gfx_window_size! : U64 => Try({ width: I32, height: I32 }, [GfxErr(Str)])
     gfx_set_title! : U64, Str => Try({}, [GfxErr(Str)])
     gfx_draw_rect! : U64, F32, F32, F32, F32, F32, F32, F32, F32 => Try({}, [GfxErr(Str)])
 
-    # Input (queried after frame! / during frame)
+    # Input
     gfx_key_down! : U64, Str => Try(Bool, [GfxErr(Str)])
     gfx_key_pressed! : U64, Str => Try(Bool, [GfxErr(Str)])
     gfx_mouse_delta! : U64 => Try({ dx: F32, dy: F32 }, [GfxErr(Str)])
@@ -102,14 +102,42 @@ Host :: [].{
     gfx_set_cursor_visible! : U64, Bool => Try({}, [GfxErr(Str)])
     gfx_delta_time! : U64 => Try(F64, [GfxErr(Str)])
 
-    # Textures (RGBA8 upload for atlas / framebuffer)
-    gfx_texture_create! : I32, I32 => Try(U64, [GfxErr(Str)])     # returns texture id as U64
+    # Textures (RGBA8). Handles are opaque U64 (0 = invalid).
+    gfx_texture_create! : I32, I32 => Try(U64, [GfxErr(Str)])
     gfx_texture_destroy! : U64 => Try({}, [GfxErr(Str)])
-    gfx_texture_upload_rgba! : U64, List(U8) => Try({}, [GfxErr(Str)])  # w*h*4 bytes
+    gfx_texture_upload_rgba! : U64, List(U8) => Try({}, [GfxErr(Str)])
+
+    # Convenience screen-space blit (optional; apps can draw with buffers instead)
     gfx_draw_textured_quad! :
         U64, F32, F32, F32, F32, U64, F32, F32, F32, F32
         => Try({}, [GfxErr(Str)])
-        # win, x,y,w,h, tex, u0,v0,u1,v1  — screen-space blit (host may approximate)
+
+    # ---- granular GPU (generic) ----
+    # Samplers: 0 = nearest/clamp (created at init)
+    gfx_sampler_nearest_clamp! : {} => Try(U64, [GfxErr(Str)])
+
+    # Vertex/index buffers. capacity_bytes is initial size; update may grow.
+    gfx_buffer_create! : U64 => Try(U64, [GfxErr(Str)])
+    gfx_buffer_destroy! : U64 => Try({}, [GfxErr(Str)])
+    gfx_buffer_update! : U64, List(U8) => Try({}, [GfxErr(Str)])
+
+    # Builtin pipelines: 1 = color2d, 2 = texture2d, 3 = texture3d (see Gfx.roc docs)
+    gfx_pipeline_builtin! : U64 => Try(U64, [GfxErr(Str)])
+
+    # Pass
+    gfx_begin_pass! : U64, F32, F32, F32, F32 => Try({}, [GfxErr(Str)])
+    gfx_end_pass! : U64 => Try({}, [GfxErr(Str)])
+    gfx_viewport! : U64, F32, F32, F32, F32 => Try({}, [GfxErr(Str)])
+
+    # Bind / draw (must be inside begin_pass .. end_pass)
+    gfx_bind_pipeline! : U64, U64 => Try({}, [GfxErr(Str)])
+    gfx_bind_texture! : U64, U64, U64, U64 => Try({}, [GfxErr(Str)])
+        # win, fragment_slot, texture, sampler
+    gfx_bind_vertex_buffer! : U64, U64 => Try({}, [GfxErr(Str)])
+    gfx_uniforms! : U64, U64, List(U8) => Try({}, [GfxErr(Str)])
+        # win, slot, raw UBO bytes (layout must match pipeline)
+    gfx_draw! : U64, U64 => Try({}, [GfxErr(Str)])
+        # win, vertex_count
 
     # Audio
     audio_init! : {} => Try({}, [AudioErr(Str)])
