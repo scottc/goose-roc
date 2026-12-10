@@ -15,7 +15,6 @@ import Render
 default_wad : Str
 default_wad = "data/freedoom1-e1m1.wad"
 
-# mini_doom STEP
 step_dt : F32
 step_dt = 1.0.F32 / 60.0.F32
 
@@ -83,7 +82,18 @@ main! = |_args| {
         Gfx.set_mouse_relative!(win, True)
             .map_err(|GfxErr(e)| GfxErr(e))?
 
-    run_loop!(win, wad, map, game0, 0.0.F32)?
+    gpu =
+        Render.init_gpu!(win, wad, map)
+            .map_err(|e| match e {
+                GfxErr(m) => GfxErr(m)
+                WadErr(m) => WadErr(m)
+            })?
+
+    _ = Stdout.line!(
+        "gpu nverts=${gpu.nverts.to_str()} bytes=${(gpu.nverts * 40).to_str()}",
+    )
+
+    run_loop!(win, gpu, wad, map, game0, 0.0.F32)?
 
     Gfx.shutdown!(win)
         .map_err(|GfxErr(e)| GfxErr(e))?
@@ -96,27 +106,27 @@ main! = |_args| {
 
 run_loop! :
     U64,
+    Render.Gpu,
     SlicePool.Slice,
     Map.State,
     Game.Model,
     F32
     => Try({}, [GfxErr(Str), WadErr(Str), OsErr(Str)])
-run_loop! = |win, wad, map, game, acc0| {
+run_loop! = |win, gpu, wad, map, game, acc0| {
     alive =
         Gfx.frame!(win)
             .map_err(|GfxErr(e)| GfxErr(e))?
     if !alive {
         Ok({})
     } else {
-        # Fixed 1/60 physics step (avoids F64/F32 delta_time friction).
-        # When Gfx.delta_time! is F32, replace step_dt with clamped real dt.
         game2 = step_fixed!(win, wad, map, game, acc0 + step_dt)?
 
-        Render.frame!(win, wad, map, game2.model)?
+        Render.frame!(win, gpu, game2.model)?
+
         Gfx.present!(win)
             .map_err(|GfxErr(e)| GfxErr(e))?
 
-        run_loop!(win, wad, map, game2.model, game2.acc)
+        run_loop!(win, gpu, wad, map, game2.model, game2.acc)
     }
 }
 
@@ -157,7 +167,9 @@ key_turn! = |win, game| {
     right =
         Gfx.key_down!(win, "Right")
             .map_err(|GfxErr(e)| GfxErr(e))?
-    # mini_doom ~2.2 rad/s
+    md =
+        Gfx.mouse_delta!(win)
+            .map_err(|GfxErr(e)| GfxErr(e))?
     turn = 2.2.F32 * step_dt
     yaw2 =
         if left {
@@ -167,14 +179,7 @@ key_turn! = |win, game| {
         } else {
             game.player.yaw
         }
-
-    # mouse turn
-    md =
-        Gfx.mouse_delta!(win)
-            .map_err(|GfxErr(e)| GfxErr(e))?
-    # mini_doom: yaw -= delta.x * 0.003
     yaw3 = yaw2 - md.dx * 0.003.F32
-
     Ok({
         player: {
             x: game.player.x,
@@ -211,7 +216,6 @@ key_move! = |win, wad, map, game| {
         Gfx.key_down!(win, "Left Shift")
             .map_err(|GfxErr(e)| GfxErr(e))?
 
-    # mini_doom: walk 170, run 260 map units/s
     speed =
         if shift {
             260.0.F32 * step_dt
@@ -220,7 +224,6 @@ key_move! = |win, wad, map, game| {
         }
     zero = 0.0.F32
 
-    # forward = (cos yaw, sin yaw); +speed = W
     fwd =
         if w {
             speed
@@ -229,7 +232,6 @@ key_move! = |win, wad, map, game| {
         } else {
             zero
         }
-    # right = (sin yaw, -cos yaw); +speed = D
     side =
         if d {
             -speed

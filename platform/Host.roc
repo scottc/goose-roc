@@ -138,6 +138,7 @@ Host :: [].{
         # win, slot, raw UBO bytes (layout must match pipeline)
     gfx_draw! : U64, U64 => Try({}, [GfxErr(Str)])
         # win, vertex_count
+    gfx_f32_bits! : F32 => Try(U64, [GfxErr(Str)])
 
     # Audio
     audio_init! : {} => Try({}, [AudioErr(Str)])

@@ -104,6 +104,7 @@ platform "goose"
         "roc_gfx_bind_vertex_buffer": Host.gfx_bind_vertex_buffer!,
         "roc_gfx_uniforms": Host.gfx_uniforms!,
         "roc_gfx_draw": Host.gfx_draw!,
+        "roc_gfx_f32_bits": Host.gfx_f32_bits!,
 
         # ---- audio ----
         "roc_audio_init": Host.audio_init!,

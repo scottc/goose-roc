@@ -63,3 +63,9 @@ uint64_t gs_f32_bits(float x) {
     memcpy(&u, &x, 4);
     return (uint64_t)u;
 }
+
+float gs_f32_from_bits(uint32_t u) {
+    float x;
+    memcpy(&x, &u, 4);
+    return x;
+}

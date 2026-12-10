@@ -130,4 +130,7 @@ Gfx := {}.
 
     draw! : U64, U64 => Try({}, [GfxErr(Str)])
     draw! = |win, n| Host.gfx_draw!(win, n)
+
+    f32_bits! : F32 => Try(U64, [GfxErr(Str)])
+    f32_bits! = |x| Host.gfx_f32_bits!(x)
 }

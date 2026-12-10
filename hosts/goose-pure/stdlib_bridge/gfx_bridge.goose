@@ -783,15 +783,104 @@ fn impl_roc_gfx_bind_vertex_buffer(win: u64, buf: u64) -> HostGfxShutdownResult 
     return unit_ok();
 }
 
+struct CameraU {
+    view_proj: gfx::mat4,
+    eye: float4,
+}
+
+fn u32_le_at(buf: u8[>..]&, off: i64) -> u32 {
+    let b0 = buf[off] as u32;
+    let b1 = buf[off + 1] as u32;
+    let b2 = buf[off + 2] as u32;
+    let b3 = buf[off + 3] as u32;
+    return b0 | (b1 << 8) | (b2 << 16) | (b3 << 24);
+}
+
+fn f32_le_at(buf: u8[>..]&, off: i64) -> f32 {
+    return f32_from_bits(u32_le_at(buf, off));
+}
+
+fn u32_le_fixed(buf: u8[80], off: i64) -> u32 {
+    let b0 = buf[off] as u32;
+    let b1 = buf[off + 1] as u32;
+    let b2 = buf[off + 2] as u32;
+    let b3 = buf[off + 3] as u32;
+    return b0 | (b1 << 8) | (b2 << 16) | (b3 << 24);
+}
+
+fn f32_le_fixed(buf: u8[80], off: i64) -> f32 {
+    return f32_from_bits(u32_le_fixed(buf, off));
+}
+
 fn impl_roc_gfx_uniforms(win: u64, slot: u64, data: RocList) -> HostGfxShutdownResult {
     let _ = win;
-    let _ = data;
     if !gfx_open { return unit_err("gfx not open"); }
     if !in_pass { return unit_err("uniforms outside pass"); }
-    // Canvas UBO for builtin color2d / texture2d (slot 0).
-    // Raw bytes from Roc ignored until f32 load from u8 is wired.
-    gfx::uniforms(gfx::VERTEX, slot as i32, float4 { gfx_w, gfx_h, 0.0, 0.0 });
-    return unit_ok();
+
+    var tmp = roc_list_to_bytes(data);
+
+    if tmp.len == 16 {
+        let x = f32_le_at(tmp, 0);
+        let y = f32_le_at(tmp, 4);
+        let z = f32_le_at(tmp, 8);
+        let w = f32_le_at(tmp, 12);
+        gfx::uniforms(gfx::VERTEX, slot as i32, float4 { x, y, z, w });
+        return unit_ok();
+    }
+
+    if tmp.len == 80 {
+        var fixed: u8[80] = [
+            0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+            0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+            0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+            0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+            0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+        ];
+        var i: i64 = 0;
+        while i < 80 {
+            if i < tmp.len {
+                fixed[i] = tmp[i];
+            }
+            i = i + 1;
+        }
+
+        let at = float3 {
+            f32_le_fixed(fixed, 0),
+            f32_le_fixed(fixed, 4),
+            f32_le_fixed(fixed, 8),
+        };
+        let up = float3 {
+            f32_le_fixed(fixed, 12),
+            f32_le_fixed(fixed, 16),
+            f32_le_fixed(fixed, 20),
+        };
+        let fovy = f32_le_fixed(fixed, 24);
+        let aspect = f32_le_fixed(fixed, 28);
+        let znear = f32_le_fixed(fixed, 32);
+        let zfar = f32_le_fixed(fixed, 36);
+        let eye = float3 {
+            f32_le_fixed(fixed, 64),
+            f32_le_fixed(fixed, 68),
+            f32_le_fixed(fixed, 72),
+        };
+
+        // Matrix multiply only — all parameters from Roc bytes
+        let view = gfx::look_at(eye, at, up);
+        let proj = gfx::perspective(fovy, aspect, znear, zfar);
+        let cam = CameraU {
+            view_proj: gfx::mul(proj, view),
+            eye: float4 { eye.x, eye.y, eye.z, 0.0 },
+        };
+        gfx::uniforms(gfx::VERTEX, slot as i32, cam);
+        return unit_ok();
+    }
+
+    return unit_err("unsupported uniform size");
+}
+
+fn impl_roc_gfx_f32_bits(x: f32) -> HostGfxInitResult {
+    // Reuse init_ok payload as bits (tag Ok, p0 = bits)
+    return init_ok(f32_bits(x));
 }
 
 fn impl_roc_gfx_draw(win: u64, n: u64) -> HostGfxShutdownResult {

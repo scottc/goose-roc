@@ -27,6 +27,7 @@ extern fn addr_of_const(p: const u8&) -> u64 = "gs_addr_of_u8_const";
 extern fn memmove_u64(dst: u64, src: u64, n: i64) = "gs_memmove_u64";
 extern fn f64_bits(x: f64) -> u64 = "gs_f64_bits";
 extern fn f32_bits(x: f32) -> u64 = "gs_f32_bits";
+extern fn f32_from_bits(u: u32) -> f32 = "gs_f32_from_bits";
 extern fn host_roc_alloc(size: u64, alignment: u32) -> u64 = "roc_alloc";
 
 fn align_up(n: i64, a: i64) -> i64 {
